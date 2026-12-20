@@ -1,63 +1,40 @@
-# 🛡️ Privacy Policy — Peach Browser
+# Privacy Policy — Peach Browser
 
-**Effective Date:** November 24, 2026  
-**Application:** Peach Browser for Android  
-**Developer:** Peach Browser Open Source Community  
+**Effective Date:** December 20, 2026  
+**Application:** Peach Browser for Android
 
-Peach Browser was built from the ground up on the principle of **absolute data sovereignty and user privacy**. We believe that your browsing activity belongs exclusively to you. 
+Peach Browser is built to browse the web privately with minimal local state and zero tracking telemetry.
 
----
+## 1. Data Collection & Telemetry
+- **No analytics or crash SDKs:** Peach Browser does not bundle third-party tracking or analytics libraries.
+- **No accounts required:** Browse immediately without signing up.
+- **Direct search:** Queries go directly from your device to the search engine you choose (DuckDuckGo, Brave Search, Startpage, Google, or Bing).
 
-## 1. Zero Telemetry & Zero Data Collection
-- **No Analytics SDKs**: Peach Browser does not bundle Google Analytics, Firebase Analytics, Meta Pixel, Adjust, AppsFlyer, or any third-party tracking libraries.
-- **No Account Requirement**: You can browse immediately without creating an account or providing an email address.
-- **No Search Logging**: Your search queries are sent directly to the search provider of your choice (DuckDuckGo, Brave Search, Startpage, Google, or Bing) using direct client-side requests; no intermediate proxy records your queries.
+## 2. Camera & Microphone Permissions
+- **On demand only:** `CAMERA` and `RECORD_AUDIO` are requested only when a website initiates a call or media capture session and after both OS and per-site confirmation.
+- **In-memory only:** Grants live in RAM (`SessionPermissionManager`) and are cleared when you navigate away, close the tab, move the app to the background, or exit. Nothing is written to disk.
 
----
+## 3. Session Clearing
+- When **Clear Session on Exit** is enabled (default), exiting Peach Browser clears cookies, WebStorage, and WebView cache.
+- Android cloud backups are disabled (`android:allowBackup="false"`), so browsing history and bookmarks stay on your device.
 
-## 2. On-Demand Hardware Sensor Permissions (Camera & Microphone)
-- **On-Demand Only**: Access to your device's Camera (`android.permission.CAMERA`) and Microphone (`android.permission.RECORD_AUDIO`) is requested strictly on-demand when you explicitly initiate a WebRTC session (such as a video call or voice input on a website).
-- **Ephemeral Session-Only Storage**: Sensor approvals are cached strictly in volatile memory (`SessionPermissionManager`) per specific tab and web origin.
-- **Instant Auto-Revocation**: When you navigate away from a web page, close a tab, or exit the browser, all hardware sensor permissions are immediately purged from memory. Zero hardware permission records are ever saved to disk or persistent storage.
+## 4. Shields & Filtering
+- Ad/tracker blocking, third-party cookie blocking, mixed-content blocking, query-parameter stripping, and per-session canvas/audio noise all run locally on your device.
+- You can pause shields per site or enable Compatibility Mode for login, signup, and verification flows.
 
----
+## 5. Background Media Playback
+- When playing audio or video with the screen off or app minimized, a foreground service (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`) keeps playback alive and shows standard media notification controls. It stops when playback ends or the sleep timer expires.
 
-## 3. Ephemeral Browsing & Session Data Shredding
-- **Automatic Shredding on Exit**: When session shredding is enabled (active by default), closing Peach Browser or swiping it from Android Recents triggers a full wipe of:
-  - All web cookies (`CookieManager.removeAllCookies`)
-  - All DOM Web Storage (`WebStorage.deleteAllData`)
-  - Local HTTP cache and form autofill data (`webView.clearCache(true)`)
-- **No Cross-Session Tracking**: The next time you open Peach Browser, you start completely fresh with zero residual cookies or tracking tokens from previous sessions.
+## 6. Permissions Summary
 
----
-
-## 4. Hardened Privacy Shield & Ad-Blocking
-- **Network & Cosmetic Filtering**: Built-in Privacy Shields block intrusive advertisements, tracking scripts, and malicious domains directly on your device.
-- **Query Parameter Sanitization**: Tracking tokens (`utm_*`, `fbclid`, `gclid`, `si`, `igshid`, `msclkid`) are stripped from web addresses before navigation occurs.
-- **Anti-Fingerprinting Farbler**: Injects subtle pseudo-random micro-noise into Canvas and AudioContext readings to prevent third-party scripts from building persistent device fingerprints across the web.
-
----
-
-## 5. Background Media Playback & Foreground Service
-- **Audio Playback**: When playing audio or video in the background or with the screen turned off, Peach Browser runs a low-priority Android Foreground Service (`android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`).
-- **Media Controls**: This service exists solely to maintain audio continuity and provide standard lock-screen and notification controls (Play, Pause, Skip). It transmits zero data and terminates immediately when playback stops or the sleep timer expires.
-
----
-
-## 6. Permissions Summary Table
-
-| Permission | Usage | Persistence |
+| Permission | Purpose | Persistence |
 |---|---|---|
-| `INTERNET` | Loading web pages requested by the user. | N/A |
-| `CAMERA` | WebRTC video calls on approved websites only. | Ephemeral (Wiped on tab close/exit) |
-| `RECORD_AUDIO` | WebRTC voice calls on approved websites only. | Ephemeral (Wiped on tab close/exit) |
-| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Continuous background music & video streaming. | Terminated on playback stop |
-| `WAKE_LOCK` | Preventing CPU freeze during background audio playback. | Released on playback stop |
-| `POST_NOTIFICATIONS` | Media playback controls and download notifications. | OS standard |
+| `INTERNET` | Load websites you open. | None |
+| `CAMERA` | Video calls on approved origins. | RAM only (cleared on exit/nav) |
+| `RECORD_AUDIO` | Voice calls on approved origins. | RAM only (cleared on exit/nav) |
+| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Background media playback and controls. | Stops when playback stops |
+| `WAKE_LOCK` | Keep audio playing while screen is off. | Released when playback stops |
+| `POST_NOTIFICATIONS` | Media controls and download status. | OS standard |
 
----
-
-## 7. Contact & Open Source Inquiries
-If you have questions regarding this Privacy Policy or would like to inspect the open-source code:
-- **Repository**: [Peach Browser on GitHub](https://github.com/example/peachbrowser)
-- **Email**: privacy@peachbrowser.app
+## 7. Contact
+- **Source:** https://github.com/mohitantil/Peach_Browser

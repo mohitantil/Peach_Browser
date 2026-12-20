@@ -11,13 +11,24 @@ import android.os.Environment
 import androidx.core.app.NotificationCompat
 import com.example.peachbrowser.presentation.mvi.DownloadItem
 import java.io.File
+import java.lang.ref.WeakReference
 
 object AndroidContextHolder {
+    @Volatile
     var context: Context? = null
+    @Volatile
+    var currentActivity: WeakReference<android.app.Activity>? = null
 }
 
 private const val SENSOR_NOTIFICATION_ID = 8080
 private const val SENSOR_CHANNEL_ID = "peach_sensors_channel"
+
+internal fun sanitizeDownloadFileName(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val cleaned = raw.filter { it >= ' ' && it != '\u007F' }.replace('\\', '/')
+    val name = File(cleaned).name.trim()
+    return name.takeIf { it.isNotBlank() && it != "." && it != ".." }
+}
 
 actual fun postSensorNotification(origin: String, sensors: Set<SensorType>) {
     val ctx = AndroidContextHolder.context ?: return
@@ -112,16 +123,20 @@ actual fun deleteDownloadedFileFromStorage(item: DownloadItem) {
             val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             dm?.remove(item.id)
         }
+        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val downloadsCanonical = downloadsDir.canonicalPath + File.separator
         item.filePath?.let { path ->
             val f = File(path)
-            if (f.exists()) f.delete()
+            if (f.exists() && f.canonicalPath.startsWith(downloadsCanonical)) {
+                f.delete()
+            }
         }
-        val pubFile = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            item.fileName
-        )
-        if (pubFile.exists()) {
-            pubFile.delete()
+        val safeName = sanitizeDownloadFileName(item.fileName)
+        if (safeName != null) {
+            val pubFile = File(downloadsDir, safeName)
+            if (pubFile.exists() && pubFile.canonicalPath.startsWith(downloadsCanonical)) {
+                pubFile.delete()
+            }
         }
     } catch (e: Exception) {
         e.printStackTrace()
@@ -131,9 +146,11 @@ actual fun deleteDownloadedFileFromStorage(item: DownloadItem) {
 private fun doesFileExistOnPhone(ctx: Context, item: DownloadItem, resolvedLocalUri: String?): Boolean {
     try {
         // 1. Check explicit filePath in public Downloads directory
+        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val downloadsCanonical = downloadsDir.canonicalPath + File.separator
         if (!item.filePath.isNullOrBlank()) {
             val f = File(item.filePath)
-            if (f.exists() && f.length() > 0L) return true
+            if (f.exists() && f.length() > 0L && f.canonicalPath.startsWith(downloadsCanonical)) return true
         }
 
         // 2. Check resolved localUri from DownloadManager
@@ -155,13 +172,11 @@ private fun doesFileExistOnPhone(ctx: Context, item: DownloadItem, resolvedLocal
             }
         }
 
-        // 3. Check standard public Downloads folder by fileName
-        if (item.fileName.isNotBlank()) {
-            val pubFile = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                item.fileName
-            )
-            if (pubFile.exists()) return true
+        // 3. Check standard public Downloads folder by sanitized fileName
+        val safeName = sanitizeDownloadFileName(item.fileName)
+        if (safeName != null) {
+            val pubFile = File(downloadsDir, safeName)
+            if (pubFile.exists() && pubFile.canonicalPath.startsWith(downloadsCanonical)) return true
         }
     } catch (_: Exception) {}
     return false
@@ -210,10 +225,11 @@ actual fun syncDownloadsWithStorage(items: List<DownloadItem>): List<DownloadIte
                         item.filePath
                     }
 
+                    val safeTitle = sanitizeDownloadFileName(title) ?: item.fileName
                     when (status) {
                         DownloadManager.STATUS_SUCCESSFUL -> {
                             val candidate = item.copy(
-                                fileName = if (!title.isNullOrBlank()) title else item.fileName,
+                                fileName = safeTitle,
                                 progress = 100,
                                 isCompleted = true,
                                 isFailed = false,
@@ -244,7 +260,7 @@ actual fun syncDownloadsWithStorage(items: List<DownloadItem>): List<DownloadIte
                                 else -> item.progress.coerceAtLeast(5)
                             }
                             updatedItem = item.copy(
-                                fileName = if (!title.isNullOrBlank()) title else item.fileName,
+                                fileName = safeTitle,
                                 progress = calcProgress,
                                 isCompleted = false,
                                 isFailed = false,

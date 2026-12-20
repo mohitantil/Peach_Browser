@@ -32,9 +32,12 @@ class PeachMediaService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        isServiceRunning = true
         createNotificationChannel()
         initMediaSession()
+        if (!startForegroundPlayback()) {
+            isServiceRunning = false
+            stopSelf()
+        }
     }
 
     private fun initMediaSession() {
@@ -113,12 +116,18 @@ class PeachMediaService : Service() {
                 if (intent.hasExtra(EXTRA_IS_PLAYING)) {
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 }
-                startForegroundPlayback()
+                if (!startForegroundPlayback()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 return START_STICKY
             }
         }
 
-        startForegroundPlayback()
+        if (!startForegroundPlayback()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -156,10 +165,11 @@ class PeachMediaService : Service() {
         manager?.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun startForegroundPlayback() {
+    private fun startForegroundPlayback(): Boolean {
         updateMediaSessionState()
         val notification = buildNotification()
 
+        var started = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -170,20 +180,30 @@ class PeachMediaService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            started = true
         } catch (e: Exception) {
             e.printStackTrace()
             try {
                 startForeground(NOTIFICATION_ID, notification)
+                started = true
             } catch (inner: Exception) {
                 inner.printStackTrace()
             }
         }
 
+        if (!started) {
+            isServiceRunning = false
+            releaseLocks()
+            return false
+        }
+
+        isServiceRunning = true
         if (isPlaying) {
             acquireLocks()
         } else {
             releaseLocks()
         }
+        return true
     }
 
     private fun stopPlaybackService() {
@@ -406,7 +426,6 @@ class PeachMediaService : Service() {
             isPlaying: Boolean = true
         ) {
             try {
-                isServiceRunning = true
                 val intent = Intent(context, PeachMediaService::class.java).apply {
                     action = ACTION_START
                     putExtra(EXTRA_TITLE, title)
@@ -418,7 +437,9 @@ class PeachMediaService : Service() {
                 } else {
                     context.startService(intent)
                 }
+                isServiceRunning = true
             } catch (e: Exception) {
+                isServiceRunning = false
                 e.printStackTrace()
             }
         }

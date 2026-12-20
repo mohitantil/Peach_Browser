@@ -19,9 +19,7 @@ object MediaDetector {
     )
 
     fun isKnownStreamingSite(url: String): Boolean {
-        if (url.isBlank()) return false
-        val cleanUrl = url.lowercase().removePrefix("https://").removePrefix("http://")
-        val host = cleanUrl.substringBefore("/").substringBefore("?").substringBefore(":")
+        val host = UrlSanitizer.extractHost(url)
         if (host.isBlank()) return false
         return STREAMING_DOMAINS.any { host == it || host.endsWith(".$it") }
     }

@@ -1,5 +1,5 @@
 /**
- * Peach AI Browser — Non-Destructive Farbling & Anti-Fingerprinting Engine (Nov 2026)
+ * Peach Browser — Anti-Fingerprinting Farbler
  */
 (function initPeachFarbler() {
     'use strict';
@@ -16,17 +16,13 @@
 
     if (!currentHost) return;
 
-    const spaAllowlist = [
-        'chatgpt.com', 'openai.com', 'auth.openai.com', 'oaistatic.com', 'oaiusercontent.com',
-        'qwen.ai', 'qwenlm.ai', 'aliyun.com', 'alicdn.com',
-        'z.ai', 'chat.z.ai', 'deepseek.com', 'openrouter.ai',
-        'gemini.google.com', 'aistudio.google.com', 'music.youtube.com', 'youtube.com', 'google.com',
+    // Core identity and anti-bot challenge origins are exempted so login/signup flows keep working.
+    const authChallengeHosts = [
         'accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com',
-        'github.com', 'auth0.com', 'clerk.com', 'clerk.accounts.dev',
-        'claude.ai', 'anthropic.com', 'cloudflare.com', 'challenges.cloudflare.com'
+        'auth0.com', 'okta.com', 'clerk.com', 'clerk.accounts.dev', 'challenges.cloudflare.com'
     ];
 
-    if (spaAllowlist.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
+    if (authChallengeHosts.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
         return;
     }
 
@@ -57,8 +53,9 @@
             return seed / 233280;
         };
 
+        let origGetImageData = null;
         if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype.getImageData) {
-            const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+            origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
             CanvasRenderingContext2D.prototype.getImageData = new Proxy(origGetImageData, {
                 apply(target, thisArg, argArray) {
                     const imageData = Reflect.apply(target, thisArg, argArray);
@@ -84,12 +81,20 @@
             HTMLCanvasElement.prototype.toDataURL = new Proxy(origToDataURL, {
                 apply(target, thisArg, argArray) {
                     try {
-                        const ctx = thisArg.getContext && thisArg.getContext('2d');
-                        if (ctx && thisArg.width > 0 && thisArg.width <= 1024 && thisArg.height > 0 && thisArg.height <= 1024) {
-                            const img = ctx.getImageData(0, 0, 1, 1);
-                            if (img && img.data && img.data.length >= 4) {
-                                img.data[0] = img.data[0] ^ 1;
-                                ctx.putImageData(img, 0, 0);
+                        if (thisArg && thisArg.width > 0 && thisArg.width <= 1024 && thisArg.height > 0 && thisArg.height <= 1024) {
+                            // Clone onto a temporary canvas so the visible page canvas is never mutated.
+                            const copy = document.createElement('canvas');
+                            copy.width = thisArg.width;
+                            copy.height = thisArg.height;
+                            const copyCtx = copy.getContext && copy.getContext('2d');
+                            if (copyCtx) {
+                                copyCtx.drawImage(thisArg, 0, 0);
+                                const img = origGetImageData ? origGetImageData.call(copyCtx, 0, 0, 1, 1) : copyCtx.getImageData(0, 0, 1, 1);
+                                if (img && img.data && img.data.length >= 4) {
+                                    img.data[0] = img.data[0] ^ 1;
+                                    copyCtx.putImageData(img, 0, 0);
+                                }
+                                return Reflect.apply(target, copy, argArray);
                             }
                         }
                     } catch (e) { }
@@ -100,11 +105,22 @@
 
         if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype.getChannelData) {
             const origGetChannelData = AudioBuffer.prototype.getChannelData;
+            const farbledChannels = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
             AudioBuffer.prototype.getChannelData = new Proxy(origGetChannelData, {
                 apply(target, thisArg, argArray) {
                     const data = Reflect.apply(target, thisArg, argArray);
                     try {
-                        if (data && data.length > 10 && data.length <= 8192) {
+                        const channel = argArray && argArray.length > 0 ? (Number(argArray[0]) || 0) : 0;
+                        const canTrack = farbledChannels && thisArg && typeof thisArg === 'object';
+                        let seen = canTrack ? farbledChannels.get(thisArg) : null;
+                        if (data && data.length > 10 && data.length <= 8192 && (!canTrack || !seen || !seen.has(channel))) {
+                            if (canTrack) {
+                                if (!seen) {
+                                    seen = new Set();
+                                    farbledChannels.set(thisArg, seen);
+                                }
+                                seen.add(channel);
+                            }
                             const idx = Math.floor(pseudoRandom() * data.length);
                             if (idx >= 0 && idx < data.length) {
                                 data[idx] += (pseudoRandom() - 0.5) * 0.0000001;

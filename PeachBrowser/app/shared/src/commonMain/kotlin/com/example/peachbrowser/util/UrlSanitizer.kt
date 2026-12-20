@@ -51,8 +51,8 @@ object UrlSanitizer {
                 return null
             }
             val withoutScheme = trimmed.substringAfter("://")
-            val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-            val hostPart = authority.substringAfterLast('@').substringBefore(':').trim().lowercase()
+            val authority = withoutScheme.substringBefore('/').substringBefore('\\').substringBefore('?').substringBefore('#')
+            val hostPart = extractRawHost(trimmed)
             if (hostPart.isBlank()) return null
 
             val rest = withoutScheme.substring(authority.length)
@@ -189,6 +189,105 @@ object UrlSanitizer {
         if (TRACKING_PARAMS.contains(param)) return true
         if (param.startsWith("utm_")) return true
         return false
+    }
+
+    private val OPAQUE_SCHEMES = listOf("about:", "javascript:", "data:", "vbscript:", "blob:")
+
+    private val SECOND_LEVEL_PUBLIC_SUFFIXES = setOf(
+        "co.uk", "org.uk", "gov.uk", "ac.uk", "net.uk",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.in", "net.in", "org.in", "gov.in", "ac.in",
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+        "co.nz", "net.nz", "org.nz",
+        "com.br", "net.br", "org.br",
+        "co.za", "org.za",
+        "com.mx", "org.mx",
+        "com.sg", "org.sg",
+        "com.hk", "org.hk",
+        "com.tw", "org.tw"
+    )
+
+    fun isUnsafeScheme(raw: String): Boolean {
+        val compact = raw.filter { it > ' ' && it != '\u007F' }.lowercase()
+        return compact.startsWith("javascript:") ||
+            compact.startsWith("data:") ||
+            compact.startsWith("vbscript:")
+    }
+
+    fun hasExplicitSafeScheme(raw: String): Boolean {
+        val lower = raw.trim().lowercase()
+        return lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("file://") ||
+            lower.startsWith("content://") ||
+            lower.startsWith("about:")
+    }
+
+    private val IPV4_REGEX = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
+
+    fun isIpAddress(host: String): Boolean {
+        val clean = host.trim().lowercase()
+        if (clean.startsWith('[') && clean.endsWith(']')) return true
+        if (!IPV4_REGEX.matches(clean)) return false
+        return clean.split('.').all { part ->
+            val n = part.toIntOrNull()
+            n != null && n in 0..255
+        }
+    }
+
+    /**
+     * Extracts the lowercase hostname preserving subdomains (including `www.`),
+     * stripping scheme, userinfo (`user@`), port, path, query, fragment, trailing dot, and backslashes.
+     */
+    fun extractRawHost(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        val lower = trimmed.lowercase()
+        if (!trimmed.contains("://") && OPAQUE_SCHEMES.any { lower.startsWith(it) }) {
+            return ""
+        }
+        val withoutScheme = if (trimmed.contains("://")) trimmed.substringAfter("://") else trimmed
+        val authority = withoutScheme
+            .substringBefore('/')
+            .substringBefore('\\')
+            .substringBefore('?')
+            .substringBefore('#')
+        val hostPort = authority.substringAfterLast('@').trim().lowercase()
+        if (hostPort.isBlank()) return ""
+        val host = if (hostPort.startsWith('[')) {
+            hostPort.substringBefore(']') + "]"
+        } else {
+            hostPort.substringBefore(':')
+        }
+        return host.trimEnd('.')
+    }
+
+    /**
+     * Extracts a normalized lowercase hostname (without scheme, userinfo, port, path, query, fragment, trailing dot, or leading www.).
+     * Safe against userinfo spoofing like `https://trusted.com@evil.com`.
+     */
+    fun extractHost(raw: String): String = extractRawHost(raw).removePrefix("www.")
+
+    /**
+     * Returns the target host, its www-stripped form, and parent registrable domains
+     * (stopping before 2-label domains, common 2-label public suffixes like `co.uk`, and IP addresses).
+     */
+    fun parentDomainsForShredding(raw: String): Set<String> {
+        val rawHost = extractRawHost(raw)
+        if (rawHost.isBlank()) return emptySet()
+        if (isIpAddress(rawHost) || rawHost == "localhost") return setOf(rawHost)
+        val domains = linkedSetOf(rawHost)
+        val cleanHost = rawHost.removePrefix("www.")
+        if (cleanHost.isNotBlank()) domains.add(cleanHost)
+        val parts = cleanHost.split('.').filter { it.isNotBlank() }
+        if (parts.size >= 3) {
+            for (i in 1..parts.size - 2) {
+                val candidate = parts.subList(i, parts.size).joinToString(".")
+                if (SECOND_LEVEL_PUBLIC_SUFFIXES.contains(candidate)) break
+                domains.add(candidate)
+            }
+        }
+        return domains
     }
 
     fun sanitize(url: String): String = stripTrackingParams(deAmp(url))

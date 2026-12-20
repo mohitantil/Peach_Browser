@@ -1,18 +1,7 @@
 /**
- * Peach AI Browser — Background Playback & Autoplay Engine
+ * Peach Browser — Background Playback Engine
  *
- * Designed for 1-tap playback and continuous autoplay in foreground and background.
- *
- * Invariants:
- * 1. ZERO prototype patching of HTMLMediaElement.prototype.pause or .play.
- *    The player state machine is 100% native in the foreground, enabling 1-tap play
- *    and seamless cueing of next tracks.
- * 2. Document.prototype.hasFocus returns true so YouTube/YT Music's autoplay
- *    and watchdog logic never halts playback when minimized.
- * 3. Page visibility is spoofed (hidden = false, visibilityState = 'visible')
- *    and visibilitychange/blur events are blocked.
- * 4. Background re-arm is active ONLY when isAppBackgrounded() is true and
- *    the media has not ended (allowing autoplay-next to advance uninterrupted).
+ * Keeps media playback active when minimized on streaming origins.
  */
 (function initPeachBackgroundPlayback() {
     'use strict';
@@ -31,7 +20,11 @@
     }
 
     function bgPlayEnabled() {
-        if (bridgeCall('isBackgroundPlayActive')) return true;
+        try {
+            if (window.PeachNativeBridge && typeof window.PeachNativeBridge.isBackgroundPlayActive === 'function') {
+                return !!window.PeachNativeBridge.isBackgroundPlayActive();
+            }
+        } catch (e) { }
         try {
             if (window.__PEACH_CONFIG__ && typeof window.__PEACH_CONFIG__.bgPlayActive === 'boolean') {
                 return !!window.__PEACH_CONFIG__.bgPlayActive;
@@ -152,18 +145,12 @@
                 set: () => { },
                 configurable: true
             });
-            Object.defineProperty(window, 'onblur', {
-                get: () => null,
-                set: () => { },
-                configurable: true
-            });
         } catch (e) { }
 
         const blockedEvents = new Set([
             'visibilitychange',
             'webkitvisibilitychange',
-            'mozvisibilitychange',
-            'blur'
+            'mozvisibilitychange'
         ]);
 
         const originalAddEventListener = EventTarget.prototype.addEventListener;
@@ -180,11 +167,13 @@
             originalAddEventListener.call(document, evtName, killer, true);
         });
 
-        // Keep YouTube inactivity watchdog satisfied
-        window._lact = Date.now();
-        setInterval(() => {
-            try { window._lact = Date.now(); } catch (e) { }
-        }, 20000);
+        // Keep YouTube inactivity watchdog satisfied on YouTube domains only
+        if (currentHost === 'youtube.com' || currentHost.endsWith('.youtube.com')) {
+            window._lact = Date.now();
+            setInterval(() => {
+                try { window._lact = Date.now(); } catch (e) { }
+            }, 20000);
+        }
 
     } catch (e) { }
 })();

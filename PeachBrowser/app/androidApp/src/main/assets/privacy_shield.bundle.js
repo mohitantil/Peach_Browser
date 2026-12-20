@@ -1,5 +1,5 @@
 /**
- * Peach AI Browser — Privacy Shield & Ad Neutralizer Engine (Nov 2026)
+ * Peach Browser — Privacy Shield & Ad Filtering Engine
  */
 (function initPeachShield() {
     'use strict';
@@ -16,20 +16,12 @@
 
     if (!currentHost) return;
 
-    const defaultExceptionDomains = [
-        'chatgpt.com', 'openai.com', 'auth.openai.com', 'oaistatic.com', 'oaiusercontent.com',
-        'claude.ai', 'anthropic.com',
-        'gemini.google.com', 'aistudio.google.com',
+    const authChallengeHosts = [
         'accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com',
-        'github.com', 'auth0.com', 'clerk.com', 'clerk.accounts.dev',
-        'gstatic.com', 'googleapis.com',
-        'qwen.ai', 'qwenlm.ai', 'aliyun.com', 'alicdn.com',
-        'z.ai', 'chat.z.ai',
-        'deepseek.com', 'openrouter.ai', 'huggingface.co',
-        'cloudflare.com', 'challenges.cloudflare.com'
+        'auth0.com', 'okta.com', 'clerk.com', 'clerk.accounts.dev', 'challenges.cloudflare.com'
     ];
 
-    if (defaultExceptionDomains.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
+    if (authChallengeHosts.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
         return;
     }
 
@@ -47,7 +39,15 @@
 
     window.__PEACH_SHIELD_ACTIVE__ = true;
 
-    const COSMETIC_STYLES = [
+    const isYouTubeDomain = (
+        currentHost === 'youtube.com' ||
+        currentHost === 'www.youtube.com' ||
+        currentHost === 'm.youtube.com' ||
+        currentHost === 'music.youtube.com' ||
+        currentHost.endsWith('.youtube.com')
+    );
+
+    const GENERIC_AD_SELECTORS = [
         'ins.adsbygoogle',
         '[id^="google_ads_iframe"]',
         '[id^="div-gpt-ad"]',
@@ -58,7 +58,12 @@
         '.OUTBRAIN',
         '[data-widget-type="taboola"]',
         '[id^="taboola-"]',
-        // Desktop YouTube Ads
+        '[data-text-ad]',
+        '[data-ad-id]',
+        '[data-ad-impressions]'
+    ];
+
+    const YOUTUBE_AD_SELECTORS = [
         'ytd-ad-slot-renderer',
         'ytd-in-feed-ad-layout-renderer',
         'ytd-action-companion-ad-renderer',
@@ -86,7 +91,6 @@
         'ytd-compact-video-renderer:has([aria-label*="Sponsored" i])',
         'ytd-video-renderer:has([aria-label*="Sponsored" i])',
         'ytd-reel-shelf-renderer:has([aria-label*="Sponsored" i])',
-        // Mobile YouTube Ads (m.youtube.com feed & recommendation sponsors)
         'ytm-promoted-sparkles-web-renderer',
         'ytm-promoted-sparkles-text-search-renderer',
         'ytm-companion-ad-renderer',
@@ -108,21 +112,18 @@
         'ytm-shelf-renderer:has(.ad-badge)',
         '.ad-badge',
         '.ytm-badge-and-byline-item-byline:has(.ad-badge)',
-        '[aria-label*="Sponsored" i]',
-        '[aria-label="Ad"]',
-        '[aria-label="Sponsored"]',
-        '.ad-container',
-        '.ad-div',
-        '[data-ad-id]',
-        '[data-ad-impressions]',
         '.sparkles-light-cta',
         '.companion-ad-container'
-    ].join(',\n') + ' {\n    display: none !important;\n}\n\n' +
-    '.ad-showing video, .ad-interrupting video, .html5-video-player.ad-showing video, .html5-video-player.ad-interrupting video, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytm-ad-player-overlay-layout {\n' +
-    '    opacity: 0 !important;\n' +
-    '    visibility: hidden !important;\n' +
-    '    pointer-events: none !important;\n' +
-    '}\n';
+    ];
+
+    const ACTIVE_SELECTORS = isYouTubeDomain
+        ? GENERIC_AD_SELECTORS.concat(YOUTUBE_AD_SELECTORS)
+        : GENERIC_AD_SELECTORS;
+
+    const COSMETIC_STYLES = ACTIVE_SELECTORS.join(',\n') + ' {\n    display: none !important;\n}\n' +
+        (isYouTubeDomain
+            ? '\n.ad-showing video, .ad-interrupting video, .html5-video-player.ad-showing video, .html5-video-player.ad-interrupting video, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytm-ad-player-overlay-layout {\n    opacity: 0 !important;\n    visibility: hidden !important;\n    pointer-events: none !important;\n}\n'
+            : '');
 
     function injectCosmeticCSS() {
         try {
@@ -143,36 +144,41 @@
         document.addEventListener('DOMContentLoaded', injectCosmeticCSS, { once: true });
     }
 
-    const isYouTubeDomain = (
-        currentHost === 'youtube.com' ||
-        currentHost === 'www.youtube.com' ||
-        currentHost === 'm.youtube.com' ||
-        currentHost === 'music.youtube.com' ||
-        currentHost.endsWith('.youtube.com')
-    );
-
-    // --- Universal Sponsor & In-Feed Ad Observer (Active Across All Sites) ---
-    function setupUniversalSponsorObserver() {
+    // --- Scoped Ad Element Observer ---
+    function setupAdObserver() {
         try {
             if (window.__PEACH_SPONSOR_OBSERVER_ACTIVE__) return;
             window.__PEACH_SPONSOR_OBSERVER_ACTIVE__ = true;
 
-            const SPONSORED_SELECTORS = [
-                '[aria-label*="Sponsored" i]',
-                '[data-text-ad]',
-                '[class*="sponsored" i]',
-                '[id*="sponsored" i]',
-                'div.uEec3',
-                '.ad-badge',
-                '.promoted-tweet',
-                'ytd-rich-item-renderer:has([aria-label*="Sponsored" i])'
-            ].join(', ');
+            const observerSelectorsList = isYouTubeDomain
+                ? [
+                    'ins.adsbygoogle',
+                    '[data-text-ad]',
+                    '[data-ad-id]',
+                    '.ad-badge',
+                    'ytd-rich-item-renderer:has([aria-label*="Sponsored" i])',
+                    'ytm-video-with-context-renderer:has([aria-label*="Sponsored" i])'
+                ]
+                : [
+                    'ins.adsbygoogle',
+                    '[data-text-ad]',
+                    '[data-ad-id]',
+                    'iframe[src*="doubleclick.net"]',
+                    'iframe[src*="googlesyndication.com"]',
+                    '.promoted-tweet'
+                ];
+            const SPONSORED_SELECTORS = observerSelectorsList.join(', ');
 
             function removeSponsoredElements(root) {
                 try {
                     if (window.__PEACH_CONFIG__ && window.__PEACH_CONFIG__.shieldActive === false) return;
                     const container = root || document;
                     if (!container.querySelectorAll) return;
+                    if (container.nodeType === 1 && container.matches && container.matches(SPONSORED_SELECTORS)) {
+                        if (container !== document.body && container !== document.documentElement) {
+                            container.style.setProperty('display', 'none', 'important');
+                        }
+                    }
                     const elements = container.querySelectorAll(SPONSORED_SELECTORS);
                     elements.forEach(el => {
                         try {
@@ -189,16 +195,32 @@
                 removeSponsoredElements();
             }
 
-            const observer = new MutationObserver(mutations => {
-                let hasNew = false;
-                for (let i = 0; i < mutations.length; i++) {
-                    if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
-                        hasNew = true;
-                        break;
+            let pendingNodes = [];
+            let flushScheduled = false;
+            function flushPendingNodes() {
+                flushScheduled = false;
+                const nodes = pendingNodes;
+                pendingNodes = [];
+                for (let i = 0; i < nodes.length; i++) {
+                    if (nodes[i] && nodes[i].isConnected !== false) {
+                        removeSponsoredElements(nodes[i]);
                     }
                 }
-                if (hasNew) {
-                    removeSponsoredElements();
+            }
+
+            const observer = new MutationObserver(mutations => {
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    if (!added) continue;
+                    for (let j = 0; j < added.length; j++) {
+                        if (added[j] && added[j].nodeType === 1) {
+                            pendingNodes.push(added[j]);
+                        }
+                    }
+                }
+                if (pendingNodes.length > 0 && !flushScheduled) {
+                    flushScheduled = true;
+                    setTimeout(flushPendingNodes, 120);
                 }
             });
 
@@ -216,7 +238,7 @@
         } catch (_) { }
     }
 
-    setupUniversalSponsorObserver();
+    setupAdObserver();
 
     // --- YouTube API Payload Interceptor: Strips Ad Breaks at the Network JSON Layer ---
     function setupYouTubePayloadInterceptor() {
@@ -366,7 +388,9 @@
             const origFetch = window.fetch;
             if (typeof origFetch === 'function') {
                 window.fetch = async function (...args) {
-                    const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : '');
+                    const rawUrl = typeof args[0] === 'string'
+                        ? args[0]
+                        : (args[0] && (args[0].url || args[0].href) ? (args[0].url || args[0].href) : '');
                     const response = await origFetch.apply(this, args);
                     if (rawUrl.includes('/youtubei/v1/player')) {
                         try {
@@ -521,8 +545,9 @@
                     document.querySelector('ytmusic-player') ||
                     document.querySelector('.player-container');
 
+                // Only trust YouTube's active ad playback classes; static hidden overlay nodes stay in the DOM.
                 const isAdActive = (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) ||
-                    document.querySelector('.ad-showing, .ad-interrupting, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytm-ad-player-overlay-layout') !== null;
+                    document.querySelector('.ad-showing, .ad-interrupting') !== null;
 
                 const videos = document.querySelectorAll('video');
                 if (isAdActive) {
@@ -532,6 +557,7 @@
                     videos.forEach(video => {
                         try {
                             // Instant visual blanking — never display ad video frames or fast-forward flashes
+                            video.__peach_hid_for_ad = true;
                             video.style.setProperty('opacity', '0', 'important');
                             video.style.setProperty('visibility', 'hidden', 'important');
 
@@ -555,8 +581,11 @@
                     videos.forEach(video => {
                         try {
                             // Cleanly restore video visibility and audio once ad is finished
-                            video.style.removeProperty('opacity');
-                            video.style.removeProperty('visibility');
+                            if (video.__peach_hid_for_ad) {
+                                video.__peach_hid_for_ad = false;
+                                video.style.removeProperty('opacity');
+                                video.style.removeProperty('visibility');
+                            }
 
                             if (video.__peach_muted_for_ad) {
                                 video.__peach_muted_for_ad = false;

@@ -82,42 +82,42 @@ fun SettingsScreen(
                 Column {
                     SettingsToggleRow(
                         title = "Clear Session on Exit",
-                        subtitle = "Wipes cookies, storage, and cache so sites (like YouTube) always start fresh without pre-built tracking feeds.",
+                        subtitle = "Wipes cookies, web storage, and cache when closing the app.",
                         checked = isClearSessionOnExitEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleClearSessionOnExit(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
                         title = "Privacy Shield",
-                        subtitle = "Blocks intrusive ads, analytics, and third-party trackers.",
+                        subtitle = "Blocks ads, trackers, and third-party cookies.",
                         checked = isAdBlockEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleAdBlock(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
-                        title = "Strip Tracking URL Parameters",
-                        subtitle = "Automatically removes tracking tokens (like fbclid, gclid, utm_*, and si) from shared and visited links.",
+                        title = "Strip Tracking Parameters",
+                        subtitle = "Removes tracking query keys such as utm_*, fbclid, gclid, and si.",
                         checked = isTrackingProtectionEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleTrackingProtection(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
-                        title = "Fingerprinting Farbler",
-                        subtitle = "Randomizes Canvas, AudioContext, and WebGL entropy per domain so tracker libraries cannot profile your device.",
+                        title = "Fingerprint Protection",
+                        subtitle = "Adds per-session noise to Canvas and AudioBuffer reads.",
                         checked = isFarblingEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleFarbling(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
-                        title = "De-AMP Direct Links",
-                        subtitle = "Automatically unwraps Google AMP cache pages to visit canonical publisher websites directly.",
+                        title = "Unwrap AMP Links",
+                        subtitle = "Opens canonical publisher URLs directly.",
                         checked = isDeAmpEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleDeAmp(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
-                        title = "Permanent Incognito Mode",
-                        subtitle = "Disables history recording and local disk storage completely.",
+                        title = "Private Mode",
+                        subtitle = "Disables history recording and blocks third-party cookies.",
                         checked = isPrivateMode,
                         onCheckedChange = { onIntent(BrowserIntent.TogglePrivateMode(it)) }
                     )
@@ -197,7 +197,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Sites in Compatibility Mode bypass aggressive DOM element hiding and farbling so complex single-page apps, media portals, and security verification challenges work seamlessly. Session cookies are still shredded on exit.",
+                        text = "Sites listed here skip ad filtering, cookie blocking, and fingerprint noise so logins, signups, and verification challenges work cleanly.",
                         fontSize = 12.sp,
                         color = Color(0xFF757575),
                         fontFamily = FontFamily.SansSerif

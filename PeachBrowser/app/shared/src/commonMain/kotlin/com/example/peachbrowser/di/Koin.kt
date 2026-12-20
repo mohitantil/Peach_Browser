@@ -9,12 +9,9 @@ fun initKoin(appDeclaration: KoinAppDeclaration = {}) =
         modules(
             platformModule(),
             databaseModule,
-            networkModule,
-            repositoryModule,
-            useCaseModule,
             viewModelModule
         )
     }
 
-// Called by iOS, etc
+// Called by iOS
 fun initKoin() = initKoin {}

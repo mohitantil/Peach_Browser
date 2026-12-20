@@ -41,21 +41,19 @@ class BrowserMviStateTest {
         assertTrue(config.blockTrackersAndAds)
         assertFalse(config.blockScripts)
         assertTrue(config.blockFingerprinting)
-        assertFalse(config.blockCookies)
+        assertTrue(config.blockCookies)
         assertEquals(0, config.blockedCount)
     }
 
     @Test
-    fun testDefaultSiteExceptionsContainCriticalPortals() {
-        // Critical AI and Identity providers must be in the default exception list to prevent broken SPAs and login flows
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("gemini.google.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("chatgpt.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("claude.ai"))
+    fun testDefaultSiteExceptionsContainIdentityInfrastructureOnly() {
         assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("accounts.google.com"))
         assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("appleid.apple.com"))
         assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("login.microsoftonline.com"))
         assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("clerk.com"))
         assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("auth0.com"))
+        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("okta.com"))
+        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("challenges.cloudflare.com"))
     }
 
     @Test
@@ -101,5 +99,10 @@ class BrowserMviStateTest {
         assertFalse(meta1 == metaPaused)
         assertFalse(metaPaused.isPlaying)
     }
-}
 
+    @Test
+    fun testClearSessionOnExitDefaultsTrue() {
+        val state = BrowserState()
+        assertTrue(state.isClearSessionOnExitEnabled)
+    }
+}

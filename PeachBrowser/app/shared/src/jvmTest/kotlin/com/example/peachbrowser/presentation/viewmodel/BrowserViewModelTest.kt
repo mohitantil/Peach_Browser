@@ -1,0 +1,379 @@
+package com.example.peachbrowser.presentation.viewmodel
+
+import com.example.peachbrowser.data.db.DriverFactory
+import com.example.peachbrowser.db.PeachDatabase
+import com.example.peachbrowser.presentation.mvi.BrowserIntent
+import com.example.peachbrowser.presentation.mvi.DownloadItem
+import com.example.peachbrowser.presentation.mvi.SiteShieldConfig
+import com.example.peachbrowser.presentation.mvi.SleepTimerAction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class BrowserViewModelTest {
+
+    private val activeScopes = mutableListOf<CoroutineScope>()
+
+    private fun newScope(): CoroutineScope {
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        activeScopes.add(s)
+        return s
+    }
+
+    private fun createViewModel(db: PeachDatabase = PeachDatabase(DriverFactory().createDriver())): Pair<BrowserViewModel, PeachDatabase> {
+        val vm = BrowserViewModel(
+            database = db,
+            dbDispatcher = Dispatchers.Unconfined,
+            overrideScope = newScope()
+        )
+        return vm to db
+    }
+
+    @AfterTest
+    fun tearDown() {
+        activeScopes.forEach { it.cancel() }
+        activeScopes.clear()
+    }
+
+    @Test
+    fun testBookmarksDeduplicateRejectUnsafeAndToggle() {
+        val (vm, _) = createViewModel()
+
+        vm.processIntent(BrowserIntent.SaveBookmark("javascript:alert(1)", "Bad"))
+        assertTrue(vm.state.value.bookmarks.isEmpty())
+
+        vm.processIntent(BrowserIntent.SaveBookmark("example.com", "Example 1"))
+        assertEquals(1, vm.state.value.bookmarks.size)
+        assertEquals("https://example.com", vm.state.value.bookmarks.first().url)
+
+        vm.processIntent(BrowserIntent.SaveBookmark("https://example.com", "Example Updated"))
+        assertEquals(1, vm.state.value.bookmarks.size)
+        assertEquals("Example Updated", vm.state.value.bookmarks.first().title)
+
+        vm.processIntent(BrowserIntent.ToggleBookmark("https://example.com", "Example Updated"))
+        assertTrue(vm.state.value.bookmarks.isEmpty())
+    }
+
+    @Test
+    fun testHistoryDeduplicatesAndRespectsPrivateMode() {
+        val (vm, _) = createViewModel()
+
+        vm.processIntent(BrowserIntent.PageLoaded("https://example.org", "Example"))
+        vm.processIntent(BrowserIntent.PageLoaded("https://other.org", "Other"))
+        vm.processIntent(BrowserIntent.PageLoaded("https://example.org", "Example Revisited"))
+        assertEquals(2, vm.state.value.history.size)
+        assertEquals("https://example.org", vm.state.value.history.first().url)
+        assertEquals("Example Revisited", vm.state.value.history.first().title)
+
+        vm.processIntent(BrowserIntent.TogglePrivateMode(true))
+        vm.processIntent(BrowserIntent.PageLoaded("https://secret.org", "Secret"))
+        assertEquals(2, vm.state.value.history.size)
+        assertFalse(vm.state.value.history.any { it.url == "https://secret.org" })
+
+        vm.processIntent(BrowserIntent.ClearHistory)
+        assertTrue(vm.state.value.history.isEmpty())
+    }
+
+    @Test
+    fun testTabIdsUniqueAndClearAllBrowsingDataResetsState() {
+        val (vm, _) = createViewModel()
+
+        vm.processIntent(BrowserIntent.AddTab("https://one.example"))
+        val firstId = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.AddTab("https://two.example"))
+        val secondId = vm.state.value.activeTabId
+        assertNotEquals(firstId, secondId)
+
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "one.example",
+                SiteShieldConfig(shieldsUp = false, blockCookies = false)
+            )
+        )
+        vm.processIntent(BrowserIntent.UpdateBlockedCount("one.example", 7))
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true))
+        vm.processIntent(BrowserIntent.PageLoaded("https://two.example", "Two"))
+
+        vm.processIntent(BrowserIntent.ClearAllBrowsingData)
+        val after = vm.state.value
+        assertEquals(1, after.tabs.size)
+        assertEquals("", after.currentUrl)
+        assertEquals("New Tab", after.activePageTitle)
+        assertFalse(after.isAudioPlaying)
+        assertTrue(after.siteShieldOverrides.isEmpty())
+        assertTrue(after.blockedCountsByHost.isEmpty())
+        assertTrue(after.history.isEmpty())
+    }
+
+    @Test
+    fun testQuickLinksPersistAcrossReload() {
+        val (vm1, db) = createViewModel()
+        vm1.processIntent(BrowserIntent.AddQuickLink("Docs", "kotlinlang.org"))
+        assertTrue(vm1.state.value.quickLinks.any { it.url == "https://kotlinlang.org" })
+
+        val (vm2, _) = createViewModel(db)
+        assertTrue(vm2.state.value.quickLinks.any { it.url == "https://kotlinlang.org" })
+
+        vm2.processIntent(BrowserIntent.RemoveQuickLink("https://kotlinlang.org"))
+        val (vm3, _) = createViewModel(db)
+        assertFalse(vm3.state.value.quickLinks.any { it.url == "https://kotlinlang.org" })
+    }
+
+    @Test
+    fun testExtendSleepTimerPreservesSeconds() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.StartSleepTimer(1, SleepTimerAction.PAUSE_PLAYBACK))
+        val targetBefore = vm.state.value.sleepTimer.targetEndTimeMillis
+        vm.processIntent(BrowserIntent.ExtendSleepTimer(5))
+        val targetAfter = vm.state.value.sleepTimer.targetEndTimeMillis
+        assertEquals(5L * 60L * 1000L, targetAfter - targetBefore)
+        vm.processIntent(BrowserIntent.CancelSleepTimer)
+        assertFalse(vm.state.value.sleepTimer.isActive)
+    }
+
+    @Test
+    fun testPrivateModeDownloadNotPersistedToAllTime() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.TogglePrivateMode(true))
+        vm.processIntent(
+            BrowserIntent.AddDownload(
+                DownloadItem(id = 42L, fileName = "private.pdf", url = "https://example.com/private.pdf")
+            )
+        )
+        assertEquals(1, vm.state.value.sessionDownloads.size)
+        assertTrue(vm.state.value.downloads.isEmpty())
+    }
+
+    @Test
+    fun testClearSiteShieldOverrideRestoresDefault() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "https://www.example.com/login",
+                SiteShieldConfig(shieldsUp = false, blockCookies = false)
+            )
+        )
+        assertTrue(vm.state.value.siteShieldOverrides.containsKey("example.com"))
+        vm.processIntent(BrowserIntent.ClearSiteShieldOverride("example.com"))
+        assertFalse(vm.state.value.siteShieldOverrides.containsKey("example.com"))
+    }
+
+    @Test
+    fun testEnableSiteShieldsClearsExceptionAndDisabledOverrideAtomically() {
+        val (vm, db) = createViewModel()
+        vm.processIntent(BrowserIntent.AddSiteException("https://www.example.com/login"))
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "https://www.example.com/settings",
+                SiteShieldConfig(shieldsUp = false, blockTrackersAndAds = false, blockCookies = false)
+            )
+        )
+        assertTrue(vm.state.value.siteExceptions.contains("example.com"))
+        assertEquals(false, vm.state.value.siteShieldOverrides["example.com"]?.shieldsUp)
+
+        val reloadsBefore = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("https://www.example.com/"))
+
+        assertFalse(vm.state.value.siteExceptions.contains("example.com"))
+        assertFalse(vm.state.value.siteShieldOverrides.containsKey("example.com"))
+        assertEquals(reloadsBefore + 1, vm.state.value.shouldReloadTrigger)
+
+        val (reloadedVm, _) = createViewModel(db)
+        assertFalse(reloadedVm.state.value.siteExceptions.contains("example.com"))
+        assertFalse(reloadedVm.state.value.siteShieldOverrides.containsKey("example.com"))
+
+        // Calling again when neither exception nor disabled override exists should not trigger a reload.
+        vm.processIntent(BrowserIntent.EnableSiteShields("example.com"))
+        vm.processIntent(BrowserIntent.EnableSiteShields("   "))
+        assertEquals(reloadsBefore + 1, vm.state.value.shouldReloadTrigger)
+    }
+
+    @Test
+    fun testEnableSiteShieldsWhenGlobalDefaultsOffForcesSiteShieldsUp() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.ToggleAdBlock(false))
+        vm.processIntent(BrowserIntent.ToggleTrackingProtection(false))
+        vm.processIntent(BrowserIntent.ToggleFarbling(false))
+
+        // Case 1: exception + disabled override
+        vm.processIntent(BrowserIntent.AddSiteException("alpha.example"))
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "alpha.example",
+                SiteShieldConfig(shieldsUp = false, blockTrackersAndAds = true, blockCookies = false)
+            )
+        )
+        val reloadsBeforeAlpha = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("alpha.example"))
+        assertFalse(vm.state.value.siteExceptions.contains("alpha.example"))
+        assertEquals(true, vm.state.value.siteShieldOverrides["alpha.example"]?.shieldsUp)
+        assertEquals(false, vm.state.value.siteShieldOverrides["alpha.example"]?.blockCookies)
+        assertEquals(reloadsBeforeAlpha + 1, vm.state.value.shouldReloadTrigger)
+
+        // Case 2: exception only (no prior override)
+        vm.processIntent(BrowserIntent.AddSiteException("beta.example"))
+        val reloadsBeforeBeta = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("beta.example"))
+        assertFalse(vm.state.value.siteExceptions.contains("beta.example"))
+        val betaOverride = vm.state.value.siteShieldOverrides["beta.example"]
+        assertEquals(true, betaOverride?.shieldsUp)
+        assertEquals(true, betaOverride?.blockTrackersAndAds)
+        assertEquals(false, betaOverride?.blockFingerprinting)
+        assertEquals(true, betaOverride?.blockCookies)
+        assertEquals(reloadsBeforeBeta + 1, vm.state.value.shouldReloadTrigger)
+
+        // Case 3: exception + disabled override with all filter flags false
+        vm.processIntent(BrowserIntent.AddSiteException("delta.example"))
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "delta.example",
+                SiteShieldConfig(
+                    shieldsUp = false,
+                    blockTrackersAndAds = false,
+                    blockScripts = false,
+                    blockFingerprinting = false,
+                    blockCookies = false
+                )
+            )
+        )
+        val reloadsBeforeDelta = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("delta.example"))
+        assertFalse(vm.state.value.siteExceptions.contains("delta.example"))
+        val deltaOverride = vm.state.value.siteShieldOverrides["delta.example"]
+        assertEquals(true, deltaOverride?.shieldsUp)
+        assertEquals(true, deltaOverride?.blockTrackersAndAds)
+        assertEquals(false, deltaOverride?.blockFingerprinting)
+        assertEquals(true, deltaOverride?.blockCookies)
+        assertEquals(reloadsBeforeDelta + 1, vm.state.value.shouldReloadTrigger)
+
+        // Case 4: exception + disabled override with blockTrackersAndAds false but another filter true
+        vm.processIntent(BrowserIntent.AddSiteException("epsilon.example"))
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "epsilon.example",
+                SiteShieldConfig(
+                    shieldsUp = false,
+                    blockTrackersAndAds = false,
+                    blockScripts = false,
+                    blockFingerprinting = true,
+                    blockCookies = false
+                )
+            )
+        )
+        val reloadsBeforeEpsilon = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("epsilon.example"))
+        assertFalse(vm.state.value.siteExceptions.contains("epsilon.example"))
+        val epsilonOverride = vm.state.value.siteShieldOverrides["epsilon.example"]
+        assertEquals(true, epsilonOverride?.shieldsUp)
+        assertEquals(true, epsilonOverride?.blockTrackersAndAds)
+        assertEquals(true, epsilonOverride?.blockFingerprinting)
+        assertEquals(false, epsilonOverride?.blockCookies)
+        assertEquals(reloadsBeforeEpsilon + 1, vm.state.value.shouldReloadTrigger)
+    }
+
+    @Test
+    fun testLoadUrlUsesMostSpecificShieldOverride() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.ToggleTrackingProtection(true))
+        // Insert parent disabled override FIRST so naive .find() would wrongly match it.
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "example.com",
+                SiteShieldConfig(shieldsUp = false, blockTrackersAndAds = false, blockCookies = false)
+            )
+        )
+        vm.processIntent(
+            BrowserIntent.ToggleSiteShield(
+                "sub.example.com",
+                SiteShieldConfig(shieldsUp = true, blockTrackersAndAds = true, blockCookies = true)
+            )
+        )
+
+        vm.processIntent(BrowserIntent.LoadUrl("https://sub.example.com/page?utm_source=tracker&id=1"))
+        assertEquals("https://sub.example.com/page?id=1", vm.state.value.currentUrl)
+
+        vm.processIntent(BrowserIntent.LoadUrl("https://other.example.com/page?utm_source=tracker&id=1"))
+        assertEquals("https://other.example.com/page?utm_source=tracker&id=1", vm.state.value.currentUrl)
+    }
+
+    @Test
+    fun testLegacyUnnormalizedOverrideKeysAreNormalizedOnLoad() {
+        val db = PeachDatabase(DriverFactory().createDriver())
+        db.settingsQueries.setSetting("site_exceptions", "WWW.Legacy.EXAMPLE.")
+        db.settingsQueries.setSetting(
+            "site_shield_overrides",
+            """{"WWW.Legacy.EXAMPLE.":{"shieldsUp":false,"blockTrackersAndAds":false,"blockScripts":false,"blockFingerprinting":false,"blockCookies":false}}"""
+        )
+
+        val (vm, _) = createViewModel(db)
+        assertTrue(vm.state.value.siteExceptions.contains("legacy.example"))
+        assertTrue(vm.state.value.siteShieldOverrides.containsKey("legacy.example"))
+        assertFalse(vm.state.value.siteShieldOverrides.containsKey("WWW.Legacy.EXAMPLE."))
+
+        val reloadsBefore = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("https://www.legacy.example/home"))
+        assertFalse(vm.state.value.siteExceptions.contains("legacy.example"))
+        assertFalse(vm.state.value.siteShieldOverrides.containsKey("legacy.example"))
+        assertEquals(reloadsBefore + 1, vm.state.value.shouldReloadTrigger)
+    }
+
+    @Test
+    fun testEnableSiteShieldsPreservesEnabledOverride() {
+        val (vm, _) = createViewModel()
+        val enabledOverride = SiteShieldConfig(shieldsUp = true, blockScripts = true, blockCookies = false)
+        vm.processIntent(BrowserIntent.AddSiteException("gamma.example"))
+        vm.processIntent(BrowserIntent.ToggleSiteShield("gamma.example", enabledOverride))
+
+        val reloadsBefore = vm.state.value.shouldReloadTrigger
+        vm.processIntent(BrowserIntent.EnableSiteShields("gamma.example"))
+
+        assertFalse(vm.state.value.siteExceptions.contains("gamma.example"))
+        assertEquals(enabledOverride, vm.state.value.siteShieldOverrides["gamma.example"])
+        assertEquals(reloadsBefore + 1, vm.state.value.shouldReloadTrigger)
+    }
+
+    @Test
+    fun testAddTabRejectsUnsafeSchemesAndPreservesLocalSchemes() {
+        val (vm, _) = createViewModel()
+        val initialCount = vm.state.value.tabs.size
+
+        vm.processIntent(BrowserIntent.AddTab("javascript:alert(1)"))
+        vm.processIntent(BrowserIntent.AddTab("data:text/html,<script>alert(1)</script>"))
+        vm.processIntent(BrowserIntent.AddTab("vb\tscript:msgbox(1)"))
+        assertEquals(initialCount, vm.state.value.tabs.size)
+
+        vm.processIntent(BrowserIntent.AddTab("file:///sdcard/index.html"))
+        assertEquals(initialCount + 1, vm.state.value.tabs.size)
+        assertEquals("file:///sdcard/index.html", vm.state.value.currentUrl)
+
+        vm.processIntent(BrowserIntent.LoadUrl("CONTENT://com.android.providers.downloads/document/1"))
+        assertEquals("CONTENT://com.android.providers.downloads/document/1", vm.state.value.currentUrl)
+
+        vm.processIntent(BrowserIntent.LoadUrl("java\nscript:alert(1)"))
+        assertEquals("CONTENT://com.android.providers.downloads/document/1", vm.state.value.currentUrl)
+
+        vm.processIntent(BrowserIntent.AddTab("example.com"))
+        assertEquals("https://example.com", vm.state.value.currentUrl)
+
+        vm.processIntent(BrowserIntent.LoadUrl("about:blank"))
+        assertEquals("about:blank", vm.state.value.currentUrl)
+    }
+
+    @Test
+    fun testExternalLinkRouterRejectsUnsafeIncomingUri() {
+        val (vm, _) = createViewModel()
+        com.example.peachbrowser.util.ExternalLinkRouter.handleIncomingUrl("data:text/html,hi", vm)
+        assertEquals("", vm.state.value.currentUrl)
+        assertEquals(1, vm.state.value.tabs.size)
+
+        com.example.peachbrowser.util.ExternalLinkRouter.handleIncomingUrl("content://docs/page.html", vm)
+        assertEquals("content://docs/page.html", vm.state.value.currentUrl)
+    }
+}

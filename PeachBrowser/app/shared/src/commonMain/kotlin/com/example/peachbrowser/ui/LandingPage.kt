@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.QuickLink
+import com.example.peachbrowser.util.UrlSanitizer
 import org.jetbrains.compose.resources.painterResource
 import peachbrowser.app.shared.generated.resources.*
 
@@ -91,8 +92,8 @@ fun LandingPage(
                         fontFamily = FontFamily.SansSerif
                     )
                     Text(
-                        text = "Fast • Private • Ad-Free",
-                        color = Color(0xFF7E57C2),
+                        text = "Private • Ad-Free",
+                        color = Color(0xFF6C4AB6),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.SansSerif
@@ -126,8 +127,8 @@ fun LandingPage(
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                     onDone = {
                         val input = searchQuery.trim()
-                        if (input.isNotEmpty()) {
-                            if (input.contains(".") && !input.contains(" ")) {
+                        if (input.isNotEmpty() && !UrlSanitizer.isUnsafeScheme(input)) {
+                            if (UrlSanitizer.hasExplicitSafeScheme(input) || (input.contains(".") && !input.contains(" "))) {
                                 onNavigate(BrowserIntent.LoadUrl(input))
                             } else {
                                 onNavigate(BrowserIntent.SearchQuery(input))

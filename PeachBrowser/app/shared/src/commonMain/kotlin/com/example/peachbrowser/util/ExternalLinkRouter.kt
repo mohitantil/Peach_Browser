@@ -75,7 +75,7 @@ object ExternalLinkRouter {
     fun handleIncomingUrl(rawUri: String, viewModel: BrowserViewModel? = activeViewModel) {
         val vm = viewModel ?: activeViewModel ?: return
         val trimmed = rawUri.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank() || UrlSanitizer.isUnsafeScheme(trimmed)) return
 
         // Clean & de-amp web links
         val targetUrl = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {

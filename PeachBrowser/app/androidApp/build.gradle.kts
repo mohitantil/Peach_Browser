@@ -11,6 +11,7 @@ kotlin {
         jvmTarget = JvmTarget.JVM_11
     }
 }
+
 dependencies {
     implementation(project(":app:shared"))
 
@@ -20,6 +21,9 @@ dependencies {
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
 }
+
+val releaseKeystoreFile = project.findProperty("PEACH_KEYSTORE_FILE") as? String
+val allowDebugSigningForRelease = (project.findProperty("PEACH_ALLOW_DEBUG_SIGNING") as? String)?.toBoolean() == true
 
 android {
     namespace = "com.example.peachbrowser"
@@ -39,14 +43,13 @@ android {
     }
     signingConfigs {
         create("release") {
-            val keystoreFile = project.findProperty("PEACH_KEYSTORE_FILE") as? String
-            if (keystoreFile != null && file(keystoreFile).exists()) {
-                storeFile = file(keystoreFile)
+            if (!releaseKeystoreFile.isNullOrBlank() && file(releaseKeystoreFile).exists()) {
+                storeFile = file(releaseKeystoreFile)
                 storePassword = project.findProperty("PEACH_KEYSTORE_PASSWORD") as? String ?: ""
                 keyAlias = project.findProperty("PEACH_KEY_ALIAS") as? String ?: ""
                 keyPassword = project.findProperty("PEACH_KEY_PASSWORD") as? String ?: ""
-            } else {
-                // Fallback to debug signing for automated local packaging and validation
+            } else if (allowDebugSigningForRelease) {
+                logger.warn("WARNING: Release build is explicitly signed with the debug keystore (PEACH_ALLOW_DEBUG_SIGNING=true). Do NOT upload this artifact to Google Play.")
                 val debugSigning = getByName("debug")
                 storeFile = debugSigning.storeFile
                 storePassword = debugSigning.storePassword
@@ -57,8 +60,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (!releaseKeystoreFile.isNullOrBlank() || allowDebugSigningForRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -71,5 +77,20 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val isReleaseTask = allTasks.any {
+        it.project == project && (it.name.contains("packageRelease", ignoreCase = true) ||
+            it.name.contains("signReleaseBundle", ignoreCase = true) ||
+            it.name.equals("bundleRelease", ignoreCase = true) ||
+            it.name.equals("assembleRelease", ignoreCase = true))
+    }
+    if (isReleaseTask && (releaseKeystoreFile.isNullOrBlank() || !file(releaseKeystoreFile).exists()) && !allowDebugSigningForRelease) {
+        throw GradleException(
+            "Missing release keystore! Pass -PPEACH_KEYSTORE_FILE=... -PPEACH_KEYSTORE_PASSWORD=... " +
+                "-PPEACH_KEY_ALIAS=... -PPEACH_KEY_PASSWORD=... (or -PPEACH_ALLOW_DEBUG_SIGNING=true for local test builds only)."
+        )
     }
 }

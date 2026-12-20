@@ -1,14 +1,6 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,JavascriptInterface
 
--keepattributes *Annotation*
--keepattributes JavascriptInterface
-
-# Preserve WebKit JavaScript Interface bridge methods
+# WebKit JavaScript bridge
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -16,19 +8,25 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Preserve Peach Native JavaScript Bridge methods explicitly
--keepclassmembers class com.example.peachbrowser.webview.PeachNativeBridge {
-    <methods>;
+# Kotlinx Serialization
+-keepattributes *Annotation*,InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keepclasseswithmembers class **$$serializer {
+    *;
 }
+-keep @kotlinx.serialization.Serializable class com.example.peachbrowser.** { *; }
 
-# Preserve Compose Multiplatform & Android Compose runtime
--keep class androidx.compose.** { *; }
--keep class org.jetbrains.compose.** { *; }
+# Compose generated resources
 -keep class peachbrowser.app.shared.generated.resources.** { *; }
 
-# Preserve SQLDelight Database entities and driver
+# SQLDelight
 -keep class com.example.peachbrowser.db.** { *; }
 -keep class app.cash.sqldelight.** { *; }
 
-# Preserve Koin Dependency Injection
+# Koin
 -keep class io.insert-koin.** { *; }
+-keep class org.koin.** { *; }
+
+# AndroidX WebKit
+-keep class androidx.webkit.** { *; }

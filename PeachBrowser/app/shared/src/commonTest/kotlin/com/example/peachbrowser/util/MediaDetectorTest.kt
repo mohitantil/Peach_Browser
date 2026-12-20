@@ -42,6 +42,8 @@ class MediaDetectorTest {
         // Phishing & attacker subdomains must not match
         assertFalse(MediaDetector.isKnownStreamingSite("https://notyoutube.com/watch"))
         assertFalse(MediaDetector.isKnownStreamingSite("https://youtube.com.attacker.org/"))
+        assertFalse(MediaDetector.isKnownStreamingSite("https://youtube.com@evil.com/watch"))
+        assertFalse(MediaDetector.isKnownStreamingSite("https://evil.com#youtube.com"))
         assertFalse(MediaDetector.isKnownStreamingSite("https://fake-spotify.com/play"))
         assertFalse(MediaDetector.isKnownStreamingSite("https://eviljiosaavn.com/song"))
         assertFalse(MediaDetector.isKnownStreamingSite("https://mybandcamp.com/album"))

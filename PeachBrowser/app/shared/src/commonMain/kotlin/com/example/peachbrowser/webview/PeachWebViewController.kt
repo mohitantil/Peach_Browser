@@ -1,6 +1,7 @@
 package com.example.peachbrowser.webview
 
 import androidx.compose.runtime.*
+import com.example.peachbrowser.util.UrlSanitizer
 
 @Stable
 class PeachWebViewController {
@@ -51,11 +52,21 @@ class PeachWebViewController {
     }
 
     fun loadUrl(url: String) {
-        val target = if (!url.startsWith("http://") && !url.startsWith("https://")) "https://$url" else url
+        val trimmed = url.trim()
+        if (trimmed.isBlank() || UrlSanitizer.isUnsafeScheme(trimmed)) return
+        val target = if (UrlSanitizer.hasExplicitSafeScheme(trimmed)) trimmed else "https://$trimmed"
         loadUrlAction?.invoke(target)
     }
 
     fun reset() {
+        goBackAction = null
+        goForwardAction = null
+        reloadAction = null
+        stopLoadingAction = null
+        loadUrlAction = null
+        hideCustomViewAction = null
+        pauseMediaAction = null
+        resumeMediaAction = null
         currentUrl = ""
         currentTitle = ""
         canGoBack = false

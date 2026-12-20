@@ -12,5 +12,14 @@ VALUES (?, ?, ?);
 getAllBookmarks:
 SELECT * FROM BookmarkEntity ORDER BY createdAt DESC;
 
+getBookmarkByUrl:
+SELECT * FROM BookmarkEntity WHERE url = ? LIMIT 1;
+
+updateBookmark:
+UPDATE BookmarkEntity SET title = ?, createdAt = ? WHERE id = ?;
+
 deleteBookmark:
 DELETE FROM BookmarkEntity WHERE id = ?;
+
+deleteBookmarkByUrl:
+DELETE FROM BookmarkEntity WHERE url = ?;

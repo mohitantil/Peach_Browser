@@ -18,6 +18,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 actual fun clearBrowserSession() {
     try {
+        com.example.peachbrowser.webview.AdBlocker.resetAllCounts()
         val cookieManager = CookieManager.getInstance()
         cookieManager.removeAllCookies(null)
         cookieManager.removeSessionCookies(null)
@@ -65,38 +66,47 @@ actual fun stopPlatformMediaService() {
 actual fun exitBrowserApp() {
     try {
         stopPlatformMediaService()
+        com.example.peachbrowser.webview.clearAllTabWebViews()
         clearBrowserSession()
-        val activity = AndroidContextHolder.context?.findActivity()
-        if (activity != null && !activity.isFinishing) {
-            activity.finishAffinity()
-        } else {
-            android.os.Process.killProcess(android.os.Process.myPid())
+        val activity = AndroidContextHolder.currentActivity?.get()
+            ?: AndroidContextHolder.context?.findActivity()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            val finishAction = {
+                try {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.finishAffinity()
+                    }
+                } catch (_: Exception) {}
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                finishAction()
+            } else {
+                Handler(Looper.getMainLooper()).post(finishAction)
+            }
         }
     } catch (e: Exception) {
-        kotlin.system.exitProcess(0)
+        e.printStackTrace()
     }
 }
 
 actual fun shredSiteData(host: String) {
     try {
-        val cleanHost = host.trim()
-            .lowercase()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore("/")
-            .substringBefore("?")
-            .substringBefore(":")
-            .trim()
-        if (cleanHost.isBlank()) return
+        val rootHost = UrlSanitizer.extractHost(host)
+        if (rootHost.isBlank()) return
+        com.example.peachbrowser.webview.AdBlocker.resetHostCount(rootHost)
+
+        val domainsToExpire = UrlSanitizer.parentDomainsForShredding(host)
+        val origins = linkedSetOf<String>()
+        for (domain in domainsToExpire) {
+            origins.add("https://$domain")
+            origins.add("http://$domain")
+        }
+        if (!UrlSanitizer.isIpAddress(rootHost) && rootHost != "localhost") {
+            origins.add("https://www.$rootHost")
+            origins.add("http://www.$rootHost")
+        }
 
         val webStorage = WebStorage.getInstance()
-        val rootHost = cleanHost.removePrefix("www.")
-        val origins = listOf(
-            "https://$rootHost",
-            "http://$rootHost",
-            "https://www.$rootHost",
-            "http://www.$rootHost"
-        )
         for (origin in origins) {
             webStorage.deleteOrigin(origin)
         }
@@ -116,8 +126,10 @@ actual fun shredSiteData(host: String) {
                         if (isHostPrefixed) {
                             cookieManager.setCookie(url, "$cookieName=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
                         } else {
-                            cookieManager.setCookie(url, "$cookieName=; Path=/; Domain=$cleanHost; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
-                            cookieManager.setCookie(url, "$cookieName=; Path=/; Domain=.$cleanHost; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
+                            for (domain in domainsToExpire) {
+                                cookieManager.setCookie(url, "$cookieName=; Path=/; Domain=$domain; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
+                                cookieManager.setCookie(url, "$cookieName=; Path=/; Domain=.$domain; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
+                            }
                             cookieManager.setCookie(url, "$cookieName=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT$secureFlag")
                         }
                     }

@@ -23,6 +23,10 @@ import com.example.peachbrowser.presentation.mvi.SleepTimerState
 fun SleepTimerSheet(
     state: SleepTimerState,
     onStartTimer: (minutes: Int, action: SleepTimerAction) -> Unit,
+    onExtendTimer: (additionalMinutes: Int) -> Unit = { add ->
+        val remainingMins = (state.remainingSeconds + 59) / 60
+        onStartTimer(remainingMins + add, state.action)
+    },
     onCancelTimer: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -139,10 +143,7 @@ fun SleepTimerSheet(
                         ) {
                             listOf(5, 15, 30).forEach { addMins ->
                                 OutlinedButton(
-                                    onClick = {
-                                        val remainingMins = state.remainingSeconds / 60
-                                        onStartTimer(remainingMins + addMins, state.action)
-                                    },
+                                    onClick = { onExtendTimer(addMins) },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
@@ -238,6 +239,9 @@ fun SleepTimerSheet(
                             if (parsed != null && parsed > 0) {
                                 isCustomActive = true
                                 selectedMinutes = parsed
+                            } else {
+                                isCustomActive = false
+                                selectedMinutes = 30
                             }
                         },
                         placeholder = { Text("Custom (mins)", fontSize = 12.sp) },

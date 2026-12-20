@@ -150,9 +150,12 @@ actual fun PeachWebView(
             controller?.canGoBack = view.canGoBack
             controller?.canGoForward = view.canGoForward
 
-            val currentHost = (view.URL?.host ?: "").lowercase()
+            val currentHost = com.example.peachbrowser.util.UrlSanitizer.extractHost(view.URL?.absoluteString ?: "")
             val isException = browserState.siteExceptions.any { currentHost == it || currentHost.endsWith(".$it") }
-            val siteConfig = browserState.siteShieldOverrides.entries.find { currentHost == it.key || currentHost.endsWith(".${it.key}") }?.value
+            val siteConfig = browserState.siteShieldOverrides.entries
+                .filter { currentHost == it.key || currentHost.endsWith(".${it.key}") }
+                .maxByOrNull { it.key.length }
+                ?.value
             val isShieldActive = if (isException) false else if (siteConfig != null) (siteConfig.shieldsUp && siteConfig.blockTrackersAndAds) else browserState.isAdBlockEnabled
             val isFarblingActive = if (isException) false else if (siteConfig != null) (siteConfig.shieldsUp && siteConfig.blockFingerprinting) else browserState.isFarblingEnabled
             val isBgActive = browserState.isBackgroundPlayEnabled

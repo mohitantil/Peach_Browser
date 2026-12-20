@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BrowserState
 import com.example.peachbrowser.presentation.mvi.SiteShieldConfig
+import com.example.peachbrowser.ui.theme.PeachColors
+import com.example.peachbrowser.util.UrlSanitizer
 
 @Composable
 fun ShieldSheet(
@@ -29,27 +31,56 @@ fun ShieldSheet(
     activeUrl: String,
     onDismiss: () -> Unit,
     onToggleShields: (host: String, config: SiteShieldConfig) -> Unit,
+    onResetSiteShield: (host: String) -> Unit = {},
     onToggleSiteException: (host: String, addException: Boolean) -> Unit = { _, _ -> },
+    onEnableSiteShields: (host: String) -> Unit = { targetHost -> onToggleSiteException(targetHost, false) },
     onShredSiteData: (host: String) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val host = remember(activeUrl) {
-        extractHostFromUrl(activeUrl)
+    val host = remember(activeUrl) { UrlSanitizer.extractHost(activeUrl) }
+    val matchedOverrideEntry = remember(browserState.siteShieldOverrides, host) {
+        if (host.isBlank()) {
+            null
+        } else {
+            browserState.siteShieldOverrides.entries
+                .filter { host == it.key || host.endsWith(".${it.key}") }
+                .maxByOrNull { it.key.length }
+        }
+    }
+    val matchedOverrideHost = matchedOverrideEntry?.key
+    val hasOverride = matchedOverrideEntry != null
+    val matchedExceptionDomain = remember(browserState.siteExceptions, host) {
+        if (host.isBlank()) {
+            null
+        } else {
+            browserState.siteExceptions
+                .filter { host == it || host.endsWith(".$it") }
+                .maxByOrNull { it.length }
+        }
+    }
+    val isSiteException = matchedExceptionDomain != null
+    val isInheritedException = matchedExceptionDomain != null && matchedExceptionDomain != host
+    val blockedCount = remember(browserState.blockedCountsByHost, host) {
+        if (host.isBlank()) 0 else (browserState.blockedCountsByHost[host] ?: 0)
     }
 
-    val isSiteException = remember(browserState.siteExceptions, host) {
-        host.isNotBlank() && browserState.siteExceptions.any { host == it || host.endsWith(".$it") }
-    }
-
-    val currentConfig = remember(browserState.siteShieldOverrides, host, isSiteException) {
-        browserState.siteShieldOverrides[host] ?: SiteShieldConfig(
+    val currentConfig = remember(
+        matchedOverrideEntry,
+        isSiteException,
+        blockedCount,
+        browserState.isAdBlockEnabled,
+        browserState.isTrackingProtectionEnabled,
+        browserState.isFarblingEnabled,
+        browserState.isPrivateMode
+    ) {
+        matchedOverrideEntry?.value ?: SiteShieldConfig(
             shieldsUp = !isSiteException && (browserState.isAdBlockEnabled || browserState.isTrackingProtectionEnabled),
             blockTrackersAndAds = !isSiteException && browserState.isAdBlockEnabled,
             blockScripts = false,
             blockFingerprinting = !isSiteException && browserState.isFarblingEnabled,
-            blockCookies = false,
-            blockedCount = if (!isSiteException && browserState.isAdBlockEnabled) 4 else 0
+            blockCookies = !isSiteException && (browserState.isAdBlockEnabled || browserState.isPrivateMode),
+            blockedCount = blockedCount
         )
     }
 
@@ -57,27 +88,34 @@ fun ShieldSheet(
     var blockTrackers by remember(currentConfig) { mutableStateOf(currentConfig.blockTrackersAndAds) }
     var blockScripts by remember(currentConfig) { mutableStateOf(currentConfig.blockScripts) }
     var blockFingerprinting by remember(currentConfig) { mutableStateOf(currentConfig.blockFingerprinting) }
+    var blockCookies by remember(currentConfig) { mutableStateOf(currentConfig.blockCookies) }
     var showAdvanced by remember { mutableStateOf(false) }
 
     fun emitUpdate(
         newShieldsUp: Boolean = shieldsUp,
         newBlockTrackers: Boolean = blockTrackers,
         newBlockScripts: Boolean = blockScripts,
-        newBlockFingerprinting: Boolean = blockFingerprinting
+        newBlockFingerprinting: Boolean = blockFingerprinting,
+        newBlockCookies: Boolean = blockCookies
     ) {
-        val updated = currentConfig.copy(
-            shieldsUp = newShieldsUp,
-            blockTrackersAndAds = newBlockTrackers,
-            blockScripts = newBlockScripts,
-            blockFingerprinting = newBlockFingerprinting
+        onToggleShields(
+            host,
+            currentConfig.copy(
+                shieldsUp = newShieldsUp,
+                blockTrackersAndAds = newBlockTrackers,
+                blockScripts = newBlockScripts,
+                blockFingerprinting = newBlockFingerprinting,
+                blockCookies = newBlockCookies
+            )
         )
-        onToggleShields(host, updated)
     }
+
+    val effectiveUp = shieldsUp && !isSiteException
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = Color(0xFFFAF7FD),
+        color = PeachColors.SurfaceMuted,
         tonalElevation = 16.dp,
         shadowElevation = 24.dp
     ) {
@@ -97,7 +135,7 @@ fun ShieldSheet(
                     modifier = Modifier
                         .size(width = 36.dp, height = 4.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFD1C4E9))
+                        .background(PeachColors.Border)
                 )
             }
 
@@ -114,12 +152,12 @@ fun ShieldSheet(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (shieldsUp) Color(0xFFFFECE5) else Color(0xFFE8EAF6),
+                        color = if (effectiveUp) PeachColors.ShieldActiveBg else PeachColors.AccentSoft,
                         modifier = Modifier.size(42.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = if (isSiteException) "⚡" else if (shieldsUp) "🛡️" else "⚪",
+                                text = if (isSiteException) "⚡" else if (effectiveUp) "🛡️" else "○",
                                 fontSize = 20.sp
                             )
                         }
@@ -129,98 +167,53 @@ fun ShieldSheet(
                         Text(
                             text = if (host.isNotBlank()) host else "Active Tab",
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E1E2E)
+                            color = PeachColors.Ink
                         )
                         Text(
                             text = when {
-                                isSiteException -> "Compatibility Mode (Site Exception)"
-                                shieldsUp -> "Shields up for this site"
-                                else -> "Shields down for this site"
+                                isInheritedException -> "Compatibility mode (via $matchedExceptionDomain)"
+                                isSiteException -> "Compatibility mode"
+                                effectiveUp -> "Shields active"
+                                matchedOverrideHost != null && matchedOverrideHost != host -> "Shields paused (via $matchedOverrideHost)"
+                                else -> "Shields paused for this site"
                             },
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 13.sp,
-                            color = if (shieldsUp && !isSiteException) Color(0xFFE65100) else Color(0xFF5E35B1)
+                            color = if (effectiveUp) PeachColors.ShieldActive else PeachColors.Accent
                         )
                     }
                 }
 
                 Switch(
-                    checked = shieldsUp && !isSiteException,
+                    checked = effectiveUp,
+                    enabled = host.isNotBlank() && !isInheritedException,
                     onCheckedChange = { checked ->
                         if (isSiteException && checked) {
-                            onToggleSiteException(host, false)
+                            onEnableSiteShields(host)
+                        } else {
+                            shieldsUp = checked
+                            emitUpdate(newShieldsUp = checked)
                         }
-                        shieldsUp = checked
-                        emitUpdate(newShieldsUp = checked)
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFFFF6F00),
-                        uncheckedThumbColor = Color(0xFF9E9E9E),
-                        uncheckedTrackColor = Color(0xFFE0E0E0)
+                        checkedTrackColor = PeachColors.ShieldActive,
+                        uncheckedThumbColor = PeachColors.Muted,
+                        uncheckedTrackColor = PeachColors.Border
                     )
                 )
             }
 
-            // Quick Site Exception Toggle Button
-            if (host.isNotBlank()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            onToggleSiteException(host, !isSiteException)
-                        },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSiteException) Color(0xFFEDE7F6) else Color.White,
-                    border = BorderStroke(1.dp, Color(0xFFD1C4E9))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isSiteException) "In Site Exceptions (Compatibility Mode)" else "Add to Site Exceptions",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF5E35B1)
-                            )
-                            Text(
-                                text = if (isSiteException)
-                                    "Tap to remove exception and restore full shields"
-                                else
-                                    "Recommended if login, Turnstile, or chat input fails",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 11.sp,
-                                color = Color(0xFF757575)
-                            )
-                        }
-                        Text(
-                            text = if (isSiteException) "REMOVE" else "ADD",
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7E57C2)
-                        )
-                    }
-                }
-            }
-
+            // Live telemetry card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = if (shieldsUp && !isSiteException) Color(0xFFFFF3E0) else Color(0xFFF5F5F5),
-                border = BorderStroke(1.dp, if (shieldsUp && !isSiteException) Color(0xFFFFCC80) else Color(0xFFE0E0E0))
+                    .padding(vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = if (effectiveUp) PeachColors.ShieldActiveBg else PeachColors.Surface,
+                border = BorderStroke(1.dp, if (effectiveUp) PeachColors.ShieldActiveBorder else PeachColors.Border)
             ) {
                 Row(
                     modifier = Modifier
@@ -231,30 +224,29 @@ fun ShieldSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (shieldsUp && !isSiteException) "Trackers, ads & farbling active" else "Compatibility Mode active",
+                            text = "$blockedCount blocked",
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (shieldsUp && !isSiteException) Color(0xFFE65100) else Color(0xFF616161)
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (effectiveUp) PeachColors.ShieldActive else PeachColors.Ink
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (shieldsUp && !isSiteException)
-                                "Neutralizing cross-site scripts, trackers, and fingerprinting"
+                            text = if (effectiveUp)
+                                "Ads, trackers & third-party cookies filtered"
                             else
-                                "DOM storage & challenges enabled; session wiped on exit",
+                                "Temporarily disabled for login or site fixes",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 12.sp,
-                            color = Color(0xFF757575)
+                            color = PeachColors.Muted
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (shieldsUp && !isSiteException) Color(0xFFFF6F00) else Color(0xFF7E57C2),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (effectiveUp) PeachColors.ShieldActive else PeachColors.Accent,
                         modifier = Modifier.padding(start = 12.dp)
                     ) {
                         Text(
-                            text = if (shieldsUp && !isSiteException) "ACTIVE" else "COMPAT",
+                            text = if (effectiveUp) "ON" else "OFF",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -265,7 +257,77 @@ fun ShieldSheet(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            if (host.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val targetDomain = matchedExceptionDomain ?: host
+                            onToggleSiteException(targetDomain, !isSiteException)
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSiteException) PeachColors.AccentSoft else PeachColors.Surface,
+                    border = BorderStroke(1.dp, PeachColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    isInheritedException -> "Compatibility Mode (via $matchedExceptionDomain)"
+                                    isSiteException -> "Compatibility Mode enabled"
+                                    else -> "Compatibility Mode"
+                                },
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PeachColors.Accent
+                            )
+                            Text(
+                                text = when {
+                                    isInheritedException -> "Removes exception for $matchedExceptionDomain"
+                                    isSiteException -> "Removes filters and allows login/CAPTCHA scripts"
+                                    else -> "Use if login, signup, or page layout breaks"
+                                },
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 11.sp,
+                                color = PeachColors.Muted
+                            )
+                        }
+                        Text(
+                            text = if (isSiteException) "REMOVE" else "ALLOW",
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PeachColors.Accent
+                        )
+                    }
+                }
+            }
+
+            if (hasOverride && matchedOverrideHost != null) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = { onResetSiteShield(matchedOverrideHost) },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(
+                        text = if (matchedOverrideHost != host) "Reset override ($matchedOverrideHost)" else "Reset site to defaults",
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        color = PeachColors.Accent
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier
@@ -277,68 +339,77 @@ fun ShieldSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Advanced Controls",
+                    text = "Site controls",
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF5E35B1)
+                    fontWeight = FontWeight.SemiBold,
+                    color = PeachColors.Ink
                 )
                 Text(
                     text = if (showAdvanced) "▲" else "▼",
                     fontSize = 12.sp,
-                    color = Color(0xFF5E35B1)
+                    color = PeachColors.Accent
                 )
             }
 
             AnimatedVisibility(visible = showAdvanced) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     ShieldRowItem(
                         icon = "🚫",
                         title = "Block trackers & ads",
-                        subtitle = "Filters ads and analytics beacons",
-                        checked = blockTrackers && shieldsUp && !isSiteException,
-                        enabled = shieldsUp && !isSiteException,
+                        subtitle = "Network and cosmetic filtering",
+                        checked = blockTrackers && effectiveUp,
+                        enabled = effectiveUp && host.isNotBlank(),
                         onCheckedChange = { checked ->
                             blockTrackers = checked
                             emitUpdate(newBlockTrackers = checked)
                         }
                     )
-
+                    ShieldRowItem(
+                        icon = "🍪",
+                        title = "Block third-party cookies",
+                        subtitle = "Turn off if embedded logins fail",
+                        checked = blockCookies && effectiveUp,
+                        enabled = effectiveUp && host.isNotBlank(),
+                        onCheckedChange = { checked ->
+                            blockCookies = checked
+                            emitUpdate(newBlockCookies = checked)
+                        }
+                    )
                     ShieldRowItem(
                         icon = "🎭",
-                        title = "Block fingerprinting (Farbling)",
-                        subtitle = "Adds micro-noise to Canvas, Audio & WebGL",
-                        checked = blockFingerprinting && shieldsUp && !isSiteException,
-                        enabled = shieldsUp && !isSiteException,
+                        title = "Fingerprint protection",
+                        subtitle = "Adds per-session canvas and audio noise",
+                        checked = blockFingerprinting && effectiveUp,
+                        enabled = effectiveUp && host.isNotBlank(),
                         onCheckedChange = { checked ->
                             blockFingerprinting = checked
                             emitUpdate(newBlockFingerprinting = checked)
                         }
                     )
-
                     ShieldRowItem(
                         icon = "⚡",
-                        title = "Block scripts (JavaScript)",
-                        subtitle = "Disables script execution on this origin",
-                        checked = blockScripts && shieldsUp && !isSiteException,
-                        enabled = shieldsUp && !isSiteException,
+                        title = "Block scripts",
+                        subtitle = "Disables JavaScript on this site",
+                        checked = blockScripts && effectiveUp,
+                        enabled = effectiveUp && host.isNotBlank(),
                         onCheckedChange = { checked ->
                             blockScripts = checked
                             emitUpdate(newBlockScripts = checked)
                         }
                     )
 
+                    val lowerUrl = activeUrl.trim().lowercase()
+                    val isHttps = lowerUrl.startsWith("https://")
+                    val isLocal = lowerUrl.startsWith("file://") || lowerUrl.startsWith("content://")
+                    val isBlankOrAbout = lowerUrl.isBlank() || lowerUrl.startsWith("about:")
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp),
                         shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFEEEEEE))
+                        color = PeachColors.Surface,
+                        border = BorderStroke(1.dp, PeachColors.Border)
                     ) {
                         Row(
                             modifier = Modifier
@@ -348,105 +419,124 @@ fun ShieldSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🔒", fontSize = 16.sp)
+                                Text(
+                                    when {
+                                        isHttps -> "🔒"
+                                        isLocal -> "📄"
+                                        isBlankOrAbout -> "ℹ️"
+                                        else -> "⚠️"
+                                    },
+                                    fontSize = 15.sp
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        "Connections upgraded to HTTPS",
+                                        when {
+                                            isHttps -> "Connection is encrypted"
+                                            isLocal -> "Local document"
+                                            isBlankOrAbout -> "No network connection"
+                                            else -> "Connection is not encrypted"
+                                        },
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = Color(0xFF1E1E2E)
+                                        color = PeachColors.Ink
                                     )
                                     Text(
-                                        "Enforces secure transport encryption",
+                                        when {
+                                            isHttps -> "Mixed content blocked while shields are on"
+                                            isLocal -> "Loaded from device storage"
+                                            isBlankOrAbout -> "Internal or blank page"
+                                            else -> "No HTTPS on current URL"
+                                        },
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 11.sp,
-                                        color = Color(0xFF757575)
+                                        color = PeachColors.Muted
                                     )
                                 }
                             }
                             Text(
-                                "Always",
+                                when {
+                                    isHttps -> "HTTPS"
+                                    isLocal -> "LOCAL"
+                                    isBlankOrAbout -> "—"
+                                    else -> "HTTP"
+                                },
                                 fontFamily = FontFamily.SansSerif,
                                 fontSize = 12.sp,
-                                color = Color(0xFF4CAF50),
+                                color = when {
+                                    isHttps -> PeachColors.Safe
+                                    isLocal || isBlankOrAbout -> PeachColors.Muted
+                                    else -> PeachColors.Danger
+                                },
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                onShredSiteData(host)
-                                onDismiss()
-                            },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFFFEBEE),
-                        border = BorderStroke(1.dp, Color(0xFFFFCDD2))
-                    ) {
-                        Row(
+                    if (host.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onShredSiteData(host)
+                                    onDismiss()
+                                },
+                            shape = RoundedCornerShape(14.dp),
+                            color = PeachColors.DangerBg,
+                            border = BorderStroke(1.dp, PeachColors.DangerBorder)
                         ) {
-                            Text("🗑️", fontSize = 16.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Shred site's cookies and local data",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFC62828)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text("Clear cookies & data for this site",
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PeachColors.Danger
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Text(
-                text = "If this site appears broken, add it to Site Exceptions for Compatibility Mode. All session cookies are still wiped when you exit Peach Browser.",
+                text = "Changes reload the current tab. Site overrides persist until reset or cleared.",
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 11.sp,
-                color = Color(0xFF9E9E9E),
-                lineHeight = 16.sp,
+                color = PeachColors.Muted,
                 textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = onOpenSettings
-                ) {
+                TextButton(onClick = onOpenSettings) {
                     Text(
-                        "🛡️ Global settings",
+                        "All settings",
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 13.sp,
-                        color = Color(0xFF5E35B1)
+                        color = PeachColors.Accent
                     )
                 }
 
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2)),
+                    colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
@@ -476,8 +566,8 @@ private fun ShieldRowItem(
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, Color(0xFFEEEEEE))
+        color = PeachColors.Surface,
+        border = BorderStroke(1.dp, PeachColors.Border)
     ) {
         Row(
             modifier = Modifier
@@ -498,13 +588,13 @@ private fun ShieldRowItem(
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (enabled) Color(0xFF1E1E2E) else Color(0xFF9E9E9E)
+                        color = if (enabled) PeachColors.Ink else PeachColors.Muted
                     )
                     Text(
                         text = subtitle,
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 11.sp,
-                        color = Color(0xFF757575)
+                        color = PeachColors.Muted
                     )
                 }
             }
@@ -514,21 +604,11 @@ private fun ShieldRowItem(
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFF7E57C2),
-                    uncheckedThumbColor = Color(0xFF9E9E9E),
-                    uncheckedTrackColor = Color(0xFFE0E0E0)
+                    checkedTrackColor = PeachColors.Accent,
+                    uncheckedThumbColor = PeachColors.Muted,
+                    uncheckedTrackColor = PeachColors.Border
                 )
             )
         }
-    }
-}
-
-private fun extractHostFromUrl(url: String): String {
-    if (url.isBlank()) return ""
-    return try {
-        val clean = url.trim().lowercase().removePrefix("https://").removePrefix("http://")
-        clean.substringBefore("/").substringBefore("?").substringBefore(":").removePrefix("www.")
-    } catch (e: Exception) {
-        ""
     }
 }

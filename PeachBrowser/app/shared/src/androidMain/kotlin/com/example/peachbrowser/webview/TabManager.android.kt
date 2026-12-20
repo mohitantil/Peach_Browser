@@ -2,6 +2,8 @@ package com.example.peachbrowser.webview
 
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import java.util.concurrent.ConcurrentHashMap
 
@@ -13,10 +15,11 @@ object AppBackgroundTracker {
     fun updateBackgroundState(flag: Boolean) {
         isBackgrounded = flag
         AndroidTabWebViewPool.setAppBackgrounded(flag)
-        if (flag) {
-            com.example.peachbrowser.util.SessionPermissionManager.clearAllPermissions()
-            AndroidTabWebViewPool.stopActiveMediaStreams()
-        }
+    }
+
+    fun revokeEphemeralSensors() {
+        com.example.peachbrowser.util.SessionPermissionManager.clearAllPermissions()
+        AndroidTabWebViewPool.stopActiveMediaStreams()
     }
 }
 
@@ -54,17 +57,24 @@ object AndroidTabWebViewPool {
     fun remove(tabId: String) {
         com.example.peachbrowser.util.SessionPermissionManager.clearTabPermissions(tabId)
         val webView = pool.remove(tabId) ?: return
-        try {
-            webView.hideCustomViewIfShowing()
-            webView.dismissOAuthPopupIfShowing()
-            (webView.context as? MutableContextWrapper)?.baseContext = webView.context.applicationContext
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.stopLoading()
-            webView.clearHistory()
-            webView.removeAllViews()
-            webView.destroy()
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val destroyAction = {
+            try {
+                webView.hideCustomViewIfShowing()
+                webView.dismissOAuthPopupIfShowing()
+                (webView.context as? MutableContextWrapper)?.baseContext = webView.context.applicationContext
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.stopLoading()
+                webView.clearHistory()
+                webView.removeAllViews()
+                webView.destroy()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            destroyAction()
+        } else {
+            Handler(Looper.getMainLooper()).post(destroyAction)
         }
     }
 

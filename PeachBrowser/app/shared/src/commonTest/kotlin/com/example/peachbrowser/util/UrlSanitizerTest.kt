@@ -115,5 +115,68 @@ class UrlSanitizerTest {
         val attackerDomain = "https://google.attacker.org/amp/s/fake.com"
         assertEquals(attackerDomain, UrlSanitizer.deAmp(attackerDomain))
     }
+
+    @Test
+    fun testExtractHostSpoofingAndFragments() {
+        assertEquals("evil.com", UrlSanitizer.extractHost("https://accounts.google.com@evil.com/login"))
+        assertEquals("example.com", UrlSanitizer.extractHost("https://WWW.Example.COM:8443/path#accounts.google.com"))
+        assertEquals("example.com", UrlSanitizer.extractHost("example.com#section"))
+        assertEquals("evil.com", UrlSanitizer.extractHost("https://evil.com\\@trusted.com"))
+        assertEquals("", UrlSanitizer.extractHost("about:blank"))
+        assertEquals("", UrlSanitizer.extractHost("   "))
+    }
+
+    @Test
+    fun testExtractRawHostAndParentDomainsForShredding() {
+        assertEquals("www.example.com", UrlSanitizer.extractRawHost("https://WWW.Example.COM/path"))
+        assertEquals("example.com", UrlSanitizer.extractHost("https://WWW.Example.COM./path"))
+        assertEquals(
+            setOf("www.example.com", "example.com"),
+            UrlSanitizer.parentDomainsForShredding("https://www.example.com/page")
+        )
+        assertEquals(
+            setOf("m.youtube.com", "youtube.com"),
+            UrlSanitizer.parentDomainsForShredding("https://m.youtube.com/watch?v=1")
+        )
+        assertEquals(
+            setOf("sub.app.example.com", "app.example.com", "example.com"),
+            UrlSanitizer.parentDomainsForShredding("https://sub.app.example.com")
+        )
+        assertEquals(
+            setOf("shop.example.co.uk", "example.co.uk"),
+            UrlSanitizer.parentDomainsForShredding("https://shop.example.co.uk")
+        )
+        assertEquals(
+            setOf("192.168.1.10"),
+            UrlSanitizer.parentDomainsForShredding("http://192.168.1.10:8080/page")
+        )
+        assertEquals(
+            setOf("[::ffff:192.0.2.128]"),
+            UrlSanitizer.parentDomainsForShredding("http://[::ffff:192.0.2.128]:8080/")
+        )
+        assertEquals(setOf("localhost"), UrlSanitizer.parentDomainsForShredding("http://localhost:3000"))
+        assertTrue(UrlSanitizer.parentDomainsForShredding("about:blank").isEmpty())
+    }
+
+    @Test
+    fun testUnsafeSchemeDetection() {
+        assertTrue(UrlSanitizer.isUnsafeScheme("javascript:alert(1)"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("  JaVa\tScRiPt:alert(1)"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("java\u007Fscript:alert(1)"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("data:text/html,<script>alert(1)</script>"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("vbscript:msgbox(1)"))
+        assertFalse(UrlSanitizer.isUnsafeScheme("https://example.com"))
+        assertFalse(UrlSanitizer.isUnsafeScheme("file:///sdcard/doc.html"))
+        assertFalse(UrlSanitizer.isUnsafeScheme("content://media/external/file/1"))
+        assertTrue(UrlSanitizer.hasExplicitSafeScheme("FILE:///sdcard/readme"))
+        assertTrue(UrlSanitizer.hasExplicitSafeScheme("Content://media/external/file/42"))
+        assertTrue(UrlSanitizer.hasExplicitSafeScheme("ABOUT:blank"))
+        assertTrue(UrlSanitizer.hasExplicitSafeScheme("http://localhost:3000"))
+        assertFalse(UrlSanitizer.hasExplicitSafeScheme("example.com"))
+        assertTrue(UrlSanitizer.isIpAddress("127.0.0.1"))
+        assertTrue(UrlSanitizer.isIpAddress("[::1]"))
+        assertFalse(UrlSanitizer.isIpAddress("999.1.1.1"))
+        assertFalse(UrlSanitizer.isIpAddress("example.com"))
+    }
 }
 

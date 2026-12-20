@@ -17,3 +17,12 @@ DELETE FROM HistoryEntity;
 
 deleteHistoryById:
 DELETE FROM HistoryEntity WHERE id = ?;
+
+deleteHistoryByUrl:
+DELETE FROM HistoryEntity WHERE url = ?;
+
+trimHistory:
+DELETE FROM HistoryEntity
+WHERE id NOT IN (
+    SELECT id FROM HistoryEntity ORDER BY visitedAt DESC LIMIT 500
+);

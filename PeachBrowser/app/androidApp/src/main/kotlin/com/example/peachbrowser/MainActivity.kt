@@ -12,26 +12,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.service.PeachMediaService
+import com.example.peachbrowser.util.AndroidContextHolder
 import com.example.peachbrowser.util.ExternalLinkRouter
 import com.example.peachbrowser.util.MediaDetector
-import com.example.peachbrowser.util.PeachAudioFocusManager
+import com.example.peachbrowser.util.UrlSanitizer
 import com.example.peachbrowser.webview.AndroidTabWebViewPool
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
+import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
 
     private val browserViewModel: BrowserViewModel by inject()
-    private val audioFocusManager: PeachAudioFocusManager by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        AndroidContextHolder.currentActivity = WeakReference(this)
 
         requestNotificationPermissionIfNeeded()
 
@@ -76,13 +79,10 @@ class MainActivity : ComponentActivity() {
                         return@collect
                     }
                     val currentUrl = browserViewModel.state.value.currentUrl
-                    val fallbackArtist = try {
-                        android.net.Uri.parse(currentUrl).host
-                            ?.removePrefix("www.")?.removePrefix("m.")
-                            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() } ?: "Peach Browser"
-                    } catch (_: Exception) {
-                        "Peach Browser"
-                    }
+                    val fallbackArtist = UrlSanitizer.extractHost(currentUrl)
+                        .removePrefix("m.")
+                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                        .ifBlank { "Peach Browser" }
                     val displayArtist = meta.artist.ifBlank { fallbackArtist }
                     if (isPlaying) {
                         wasMediaSessionActive = true
@@ -129,14 +129,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_SEND -> {
-                if (type == "text/plain") {
-                    val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
-                        ?: incomingIntent.getStringExtra(Intent.EXTRA_STREAM)
-                    if (!sharedText.isNullOrBlank()) {
+                if (type?.startsWith("text/plain", ignoreCase = true) == true) {
+                    val extraText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!extraText.isNullOrBlank()) {
                         ExternalLinkRouter.handleSharedText(
-                            sharedText = sharedText,
+                            sharedText = extraText,
                             viewModel = browserViewModel
                         )
+                    } else {
+                        val streamUri = IntentCompat.getParcelableExtra(
+                            incomingIntent,
+                            Intent.EXTRA_STREAM,
+                            android.net.Uri::class.java
+                        )
+                        if (streamUri != null) {
+                            ExternalLinkRouter.handleIncomingUrl(
+                                rawUri = streamUri.toString(),
+                                viewModel = browserViewModel
+                            )
+                        }
                     }
                 }
             }
@@ -154,6 +165,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.example.peachbrowser.webview.AppBackgroundTracker.revokeEphemeralSensors()
         ensureBackgroundMediaServiceState()
     }
 
@@ -163,20 +175,17 @@ class MainActivity : ComponentActivity() {
             val activeUrl = state.currentTab?.url ?: ""
             val isStreamingSite = MediaDetector.isKnownStreamingSite(activeUrl)
             if (state.isBackgroundPlayEnabled) {
-                if (state.isAudioPlaying || PeachMediaService.isServiceRunning) {
-                    val fallbackArtist = try {
-                        android.net.Uri.parse(activeUrl).host
-                            ?.removePrefix("www.")?.removePrefix("m.")
-                            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() } ?: "Peach Browser"
-                    } catch (_: Exception) {
-                        "Peach Browser"
-                    }
+                if (state.isAudioPlaying) {
+                    val fallbackArtist = UrlSanitizer.extractHost(activeUrl)
+                        .removePrefix("m.")
+                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                        .ifBlank { "Peach Browser" }
                     val displayArtist = state.mediaMetadata.artist.ifBlank { fallbackArtist }
                     PeachMediaService.startOrUpdate(
                         context = this,
                         title = state.mediaMetadata.title.ifBlank { state.activePageTitle.ifBlank { "Peach Browser" } },
                         artist = displayArtist,
-                        isPlaying = state.isAudioPlaying
+                        isPlaying = true
                     )
                 }
                 if (state.isAudioPlaying || isStreamingSite) {
@@ -187,7 +196,6 @@ class MainActivity : ComponentActivity() {
             } else {
                 PeachMediaService.stop(this)
                 AndroidTabWebViewPool.pauseAllMedia()
-                audioFocusManager.abandonAudioFocus()
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -196,6 +204,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AndroidContextHolder.currentActivity = WeakReference(this)
         try {
             com.example.peachbrowser.webview.AppBackgroundTracker.updateBackgroundState(false)
             val activeTabId = browserViewModel.state.value.activeTabId
@@ -209,11 +218,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (AndroidContextHolder.currentActivity?.get() === this) {
+            AndroidContextHolder.currentActivity = null
+        }
         try {
             if (isFinishing) {
-                audioFocusManager.abandonAudioFocus()
-                audioFocusManager.onPauseRequested = null
-                audioFocusManager.onResumeRequested = null
                 PeachMediaService.stop(this)
                 com.example.peachbrowser.util.SessionPermissionManager.clearAllPermissions()
                 if (browserViewModel.state.value.isClearSessionOnExitEnabled || browserViewModel.state.value.isPrivateMode) {

@@ -3,24 +3,20 @@ package com.example.peachbrowser.presentation.mvi
 import com.example.peachbrowser.domain.model.Tab
 import kotlinx.serialization.Serializable
 
+/**
+ * Identity, SSO, and verification origins exempted by default so login/signup flows work reliably.
+ * Users can add or remove any domain from Settings or the Shield sheet.
+ */
 val DEFAULT_SITE_EXCEPTIONS = setOf(
-    "gemini.google.com",
-    "aistudio.google.com",
-    "chatgpt.com",
-    "openai.com",
-    "claude.ai",
-    "anthropic.com",
-    "deepseek.com",
-    "z.ai",
-    "qwen.ai",
-    "openrouter.ai",
     "accounts.google.com",
     "appleid.apple.com",
     "login.microsoftonline.com",
     "login.live.com",
+    "auth0.com",
+    "okta.com",
     "clerk.com",
     "clerk.accounts.dev",
-    "auth0.com"
+    "challenges.cloudflare.com"
 )
 
 const val THIRTY_DAYS_MILLIS = 30L * 24L * 60L * 60L * 1000L
@@ -30,6 +26,20 @@ data class QuickLink(
     val title: String,
     val url: String,
     val iconEmoji: String = "🌐"
+)
+
+data class BookmarkEntry(
+    val id: Long,
+    val url: String,
+    val title: String,
+    val createdAt: Long
+)
+
+data class HistoryEntry(
+    val id: Long,
+    val url: String,
+    val title: String,
+    val visitedAt: Long
 )
 
 @Serializable
@@ -67,7 +77,7 @@ data class SiteShieldConfig(
     val blockTrackersAndAds: Boolean = true,
     val blockScripts: Boolean = false,
     val blockFingerprinting: Boolean = true,
-    val blockCookies: Boolean = false,
+    val blockCookies: Boolean = true,
     val blockedCount: Int = 0
 )
 
@@ -118,20 +128,26 @@ sealed interface BrowserIntent {
     object ClearAllBrowsingData : BrowserIntent
     data class AddQuickLink(val title: String, val url: String) : BrowserIntent
     data class RemoveQuickLink(val url: String) : BrowserIntent
+    object LoadBookmarks : BrowserIntent
     data class SaveBookmark(val url: String, val title: String) : BrowserIntent
+    data class ToggleBookmark(val url: String, val title: String) : BrowserIntent
     data class DeleteBookmark(val id: Long) : BrowserIntent
+    object LoadHistory : BrowserIntent
     data class DeleteHistoryItem(val id: Long) : BrowserIntent
     object ClearHistory : BrowserIntent
 
-    // Shield, Site Exceptions & Real-Time Reload Intents
+    // Shield & Site Exceptions
     data class ReloadActiveTab(val forced: Boolean = false) : BrowserIntent
     data class ToggleSiteShield(val host: String, val config: SiteShieldConfig) : BrowserIntent
+    data class ClearSiteShieldOverride(val host: String) : BrowserIntent
+    data class UpdateBlockedCount(val host: String, val count: Int) : BrowserIntent
     data class AddSiteException(val host: String) : BrowserIntent
     data class RemoveSiteException(val host: String) : BrowserIntent
+    data class EnableSiteShields(val host: String) : BrowserIntent
     object ResetDefaultSiteExceptions : BrowserIntent
     data class ShredSiteData(val host: String) : BrowserIntent
 
-    // Media & Sleep Timer Intents
+    // Media & Sleep Timer
     data class SetAudioPlaying(val isPlaying: Boolean) : BrowserIntent
     data class UpdateMediaMetadata(
         val title: String,
@@ -144,7 +160,7 @@ sealed interface BrowserIntent {
     data class ExtendSleepTimer(val additionalMinutes: Int) : BrowserIntent
     data class UpdateSleepTimerRemaining(val remainingSeconds: Int) : BrowserIntent
 
-    // Download Intents
+    // Downloads
     data class AddDownload(val item: DownloadItem) : BrowserIntent
     data class UpdateDownloadProgress(
         val id: Long,
@@ -164,7 +180,7 @@ data class BrowserState(
     val isBackgroundPlayEnabled: Boolean = true,
     val isAdBlockEnabled: Boolean = true,
     val isPrivateMode: Boolean = false,
-    val isClearSessionOnExitEnabled: Boolean = false,
+    val isClearSessionOnExitEnabled: Boolean = true,
     val isTrackingProtectionEnabled: Boolean = true,
     val isFarblingEnabled: Boolean = true,
     val isDeAmpEnabled: Boolean = true,
@@ -176,6 +192,9 @@ data class BrowserState(
     val sleepTimer: SleepTimerState = SleepTimerState(),
     val sessionDownloads: List<DownloadItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
+    val bookmarks: List<BookmarkEntry> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val blockedCountsByHost: Map<String, Int> = emptyMap(),
     val siteShieldOverrides: Map<String, SiteShieldConfig> = emptyMap(),
     val siteExceptions: Set<String> = DEFAULT_SITE_EXCEPTIONS,
     val shouldReloadTrigger: Int = 0,

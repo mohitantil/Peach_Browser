@@ -36,7 +36,9 @@ import com.example.peachbrowser.ui.screens.downloads.DownloadsScreen
 import com.example.peachbrowser.ui.screens.history.HistoryScreen
 import com.example.peachbrowser.ui.screens.settings.SettingsScreen
 import com.example.peachbrowser.ui.screens.tabs.TabsListScreen
-import com.example.peachbrowser.util.SearchEngine
+import com.example.peachbrowser.ui.theme.PeachColors
+import com.example.peachbrowser.ui.theme.PeachTheme
+import com.example.peachbrowser.util.UrlSanitizer
 import com.example.peachbrowser.util.rememberShareLauncher
 import com.example.peachbrowser.webview.PeachWebView
 import com.example.peachbrowser.webview.rememberPeachWebViewController
@@ -62,28 +64,10 @@ object BookmarksRoute
 @Serializable
 object DownloadsRoute
 
-private val CustomTypography = Typography(
-    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif),
-    displayMedium = TextStyle(fontFamily = FontFamily.SansSerif),
-    displaySmall = TextStyle(fontFamily = FontFamily.SansSerif),
-    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif),
-    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif),
-    headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif),
-    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif),
-    titleMedium = TextStyle(fontFamily = FontFamily.SansSerif),
-    titleSmall = TextStyle(fontFamily = FontFamily.SansSerif),
-    bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif),
-    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif),
-    bodySmall = TextStyle(fontFamily = FontFamily.SansSerif),
-    labelLarge = TextStyle(fontFamily = FontFamily.SansSerif),
-    labelMedium = TextStyle(fontFamily = FontFamily.SansSerif),
-    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif)
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App() {
-    MaterialTheme(typography = CustomTypography) {
+    PeachTheme {
         val browserViewModel = koinInject<BrowserViewModel>()
         val browserState by browserViewModel.state.collectAsState()
 
@@ -100,7 +84,6 @@ fun App() {
         val isLandingPage = (activeTab == null || activeTab.url.isBlank()) && !isSubScreenOpen
         val isCurrentTabOnWeb = activeTab != null && activeTab.url.isNotBlank() && !isSubScreenOpen
         val canGoBackInWebView = webViewController.canGoBack
-        val hasTabBackHistory = browserState.tabBackStack.size > 1
         val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
         var addressText by remember { mutableStateOf("") }
@@ -114,10 +97,7 @@ fun App() {
 
         val currentDisplayUrl = webViewController.currentUrl.ifBlank { browserState.currentUrl }
         val activeHost = remember(currentDisplayUrl) {
-            try {
-                val clean = currentDisplayUrl.trim().lowercase().removePrefix("https://").removePrefix("http://")
-                clean.substringBefore("/").substringBefore("?").substringBefore(":").removePrefix("www.")
-            } catch (e: Exception) { "" }
+            UrlSanitizer.extractHost(currentDisplayUrl)
         }
         val isCurrentHostException = remember(browserState.siteExceptions, activeHost) {
             activeHost.isNotBlank() && browserState.siteExceptions.any { activeHost == it || activeHost.endsWith(".$it") }
@@ -272,16 +252,15 @@ fun App() {
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                                 onDone = {
                                     val input = addressText.trim()
-                                    if (input.isNotBlank()) {
-                                        if (input.contains(".") && !input.contains(" ")) {
-                                            val url = if (!input.startsWith("http://") && !input.startsWith("https://")) "https://$input" else input
-                                            browserViewModel.processIntent(BrowserIntent.LoadUrl(url))
-                                            webViewController.loadUrl(url)
+                                    if (input.isNotBlank() && !UrlSanitizer.isUnsafeScheme(input)) {
+                                        if (UrlSanitizer.hasExplicitSafeScheme(input) || (input.contains(".") && !input.contains(" "))) {
+                                            browserViewModel.processIntent(BrowserIntent.LoadUrl(input))
                                         } else {
-                                            val engine = SearchEngine.fromName(browserState.searchEngine)
-                                            val searchUrl = engine.buildSearchUrl(input)
                                             browserViewModel.processIntent(BrowserIntent.SearchQuery(input))
-                                            webViewController.loadUrl(searchUrl)
+                                        }
+                                        val targetUrl = browserViewModel.state.value.currentUrl
+                                        if (targetUrl.isNotBlank()) {
+                                            webViewController.loadUrl(targetUrl)
                                         }
                                     }
                                     focusManager.clearFocus()
@@ -504,22 +483,46 @@ fun App() {
                     }
                     composable<HistoryRoute> {
                         HistoryScreen(
+                            historyItems = browserState.history,
                             onOpenUrl = { url ->
                                 navController.popBackStack()
-                                browserViewModel.processIntent(BrowserIntent.LoadUrl(url))
-                                webViewController.loadUrl(url)
+                                if (url.isNotBlank() && !UrlSanitizer.isUnsafeScheme(url)) {
+                                    browserViewModel.processIntent(BrowserIntent.LoadUrl(url))
+                                    val targetUrl = browserViewModel.state.value.currentUrl
+                                    if (targetUrl.isNotBlank()) {
+                                        webViewController.loadUrl(targetUrl)
+                                    }
+                                }
+                            },
+                            onDeleteItem = { id ->
+                                browserViewModel.processIntent(BrowserIntent.DeleteHistoryItem(id))
+                            },
+                            onClearAll = {
+                                browserViewModel.processIntent(BrowserIntent.ClearHistory)
                             },
                             onNavigateBack = { navController.popBackStack() }
                         )
                     }
                     composable<BookmarksRoute> {
                         BookmarksScreen(
+                            bookmarks = browserState.bookmarks,
                             currentUrl = webViewController.currentUrl.ifBlank { browserState.currentUrl },
                             currentTitle = webViewController.currentTitle.ifBlank { browserState.activePageTitle },
                             onOpenUrl = { url ->
                                 navController.popBackStack()
-                                browserViewModel.processIntent(BrowserIntent.LoadUrl(url))
-                                webViewController.loadUrl(url)
+                                if (url.isNotBlank() && !UrlSanitizer.isUnsafeScheme(url)) {
+                                    browserViewModel.processIntent(BrowserIntent.LoadUrl(url))
+                                    val targetUrl = browserViewModel.state.value.currentUrl
+                                    if (targetUrl.isNotBlank()) {
+                                        webViewController.loadUrl(targetUrl)
+                                    }
+                                }
+                            },
+                            onSaveBookmark = { url, title ->
+                                browserViewModel.processIntent(BrowserIntent.SaveBookmark(url, title))
+                            },
+                            onDeleteBookmark = { id ->
+                                browserViewModel.processIntent(BrowserIntent.DeleteBookmark(id))
                             },
                             onNavigateBack = { navController.popBackStack() }
                         )
@@ -578,21 +581,33 @@ fun App() {
                 containerColor = Color.Transparent,
                 dragHandle = null
             ) {
+                val activeUrlForMenu = webViewController.currentUrl.ifBlank { browserState.currentUrl }
+                val activeTitleForMenu = webViewController.currentTitle.ifBlank { browserState.activePageTitle }
+                val isBookmarked = browserState.bookmarks.any { it.url == activeUrlForMenu }
                 MenuOverlay(
                     onDismiss = { showMenuSheet = false },
                     isPrivacyShieldEnabled = browserState.isAdBlockEnabled,
                     onTogglePrivacyShield = { browserViewModel.processIntent(BrowserIntent.ToggleAdBlock(it)) },
                     isPrivateBrowsingEnabled = browserState.isPrivateMode,
                     onTogglePrivateBrowsing = { browserViewModel.processIntent(BrowserIntent.TogglePrivateMode(it)) },
-                    onNavigateToHistory = { navController.navigate(HistoryRoute) },
-                    onNavigateToBookmarks = { navController.navigate(BookmarksRoute) },
+                    canBookmarkCurrentPage = activeUrlForMenu.isNotBlank(),
+                    isCurrentPageBookmarked = isBookmarked,
+                    onToggleBookmarkCurrentPage = {
+                        browserViewModel.processIntent(BrowserIntent.ToggleBookmark(activeUrlForMenu, activeTitleForMenu))
+                    },
+                    onNavigateToHistory = {
+                        browserViewModel.processIntent(BrowserIntent.LoadHistory)
+                        navController.navigate(HistoryRoute)
+                    },
+                    onNavigateToBookmarks = {
+                        browserViewModel.processIntent(BrowserIntent.LoadBookmarks)
+                        navController.navigate(BookmarksRoute)
+                    },
                     onNavigateToDownloads = { navController.navigate(DownloadsRoute) },
                     onNavigateToSettings = { navController.navigate(SettingsRoute) },
                     onOpenSleepTimer = { showSleepTimerSheet = true },
                     onShareCurrentPage = {
-                        val shareUrl = webViewController.currentUrl.ifBlank { browserState.currentUrl }
-                        val shareTitle = webViewController.currentTitle.ifBlank { browserState.activePageTitle }
-                        shareLauncher(shareUrl, shareTitle)
+                        shareLauncher(activeUrlForMenu, activeTitleForMenu)
                     }
                 )
             }
@@ -609,6 +624,9 @@ fun App() {
                     state = browserState.sleepTimer,
                     onStartTimer = { minutes, action ->
                         browserViewModel.processIntent(BrowserIntent.StartSleepTimer(minutes, action))
+                    },
+                    onExtendTimer = { additionalMinutes ->
+                        browserViewModel.processIntent(BrowserIntent.ExtendSleepTimer(additionalMinutes))
                     },
                     onCancelTimer = {
                         browserViewModel.processIntent(BrowserIntent.CancelSleepTimer)
@@ -632,12 +650,18 @@ fun App() {
                     onToggleShields = { host, config ->
                         browserViewModel.processIntent(BrowserIntent.ToggleSiteShield(host, config))
                     },
+                    onResetSiteShield = { host ->
+                        browserViewModel.processIntent(BrowserIntent.ClearSiteShieldOverride(host))
+                    },
                     onToggleSiteException = { host, addException ->
                         if (addException) {
                             browserViewModel.processIntent(BrowserIntent.AddSiteException(host))
                         } else {
                             browserViewModel.processIntent(BrowserIntent.RemoveSiteException(host))
                         }
+                    },
+                    onEnableSiteShields = { host ->
+                        browserViewModel.processIntent(BrowserIntent.EnableSiteShields(host))
                     },
                     onShredSiteData = { host ->
                         browserViewModel.processIntent(BrowserIntent.ShredSiteData(host))

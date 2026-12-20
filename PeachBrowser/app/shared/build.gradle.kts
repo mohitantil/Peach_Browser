@@ -38,7 +38,6 @@ kotlin {
             implementation(libs.compose.uiTooling)
             implementation(libs.androidx.webkit)
             implementation(libs.androidx.activity.compose)
-            implementation(libs.ktor.client.android)
             implementation(libs.koin.android)
             implementation(libs.sqldelight.android)
         }
@@ -55,12 +54,7 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
-            
-            // Ktor
-            implementation(libs.ktor.client.core)
-            implementation(libs.ktor.client.content.negotiation)
-            implementation(libs.ktor.serialization.kotlinx.json)
-            
+
             // Koin
             implementation(libs.koin.core)
             implementation(libs.koin.compose)
