@@ -12,11 +12,17 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.example.peachbrowser.MainActivity
+import com.example.peachbrowser.db.PeachDatabase
+import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
+import com.example.peachbrowser.util.SessionPermissionManager
+import com.example.peachbrowser.util.clearBrowserSession
+import com.example.peachbrowser.util.revokeOsSensorPermissionsOnKill
 import com.example.peachbrowser.webview.AndroidTabWebViewPool
+import com.example.peachbrowser.webview.clearAllTabWebViews
+import org.koin.core.context.GlobalContext
 
 class PeachMediaService : Service() {
 
@@ -171,15 +177,11 @@ class PeachMediaService : Service() {
 
         var started = false
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
             started = true
         } catch (e: Exception) {
             e.printStackTrace()
@@ -215,12 +217,7 @@ class PeachMediaService : Service() {
             mediaSession = null
         } catch (_: Exception) {}
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -247,13 +244,10 @@ class PeachMediaService : Service() {
         try {
             if (wifiLock == null) {
                 val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val lockType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wifiManager?.createWifiLock(lockType, "PeachBrowser::MediaStreamingWifiLock")?.apply {
+                wifiLock = wifiManager?.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                    "PeachBrowser::MediaStreamingWifiLock"
+                )?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -338,12 +332,7 @@ class PeachMediaService : Service() {
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, CHANNEL_ID)
 
         return builder
             .setContentTitle(currentTitle)
@@ -362,21 +351,53 @@ class PeachMediaService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Media Playback Controls",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Persistent media playback controls for Peach Browser"
-                setShowBadge(false)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Media Playback Controls",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Persistent media playback controls for Peach Browser"
+            setShowBadge(false)
+        }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.createNotificationChannel(channel)
+    }
+
+    private fun shouldClearSessionOnTaskRemoved(): Boolean {
+        return try {
+            val koin = GlobalContext.getOrNull() ?: return true
+            val vm = koin.getOrNull<BrowserViewModel>()
+            if (vm != null) {
+                val state = vm.state.value
+                return state.isClearSessionOnExitEnabled || state.isPrivateMode
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            val database = koin.getOrNull<PeachDatabase>()
+            val clearOnExit = database?.settingsQueries
+                ?.getSetting("clear_session_on_exit")
+                ?.executeAsOneOrNull()
+                ?.toBooleanStrictOrNull() ?: true
+            val privateMode = database?.settingsQueries
+                ?.getSetting("private_mode")
+                ?.executeAsOneOrNull()
+                ?.toBooleanStrictOrNull() ?: false
+            clearOnExit || privateMode
+        } catch (_: Exception) {
+            true
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        try {
+            AndroidTabWebViewPool.stopActiveMediaStreams()
+            SessionPermissionManager.clearAllPermissions()
+            revokeOsSensorPermissionsOnKill(this)
+            if (shouldClearSessionOnTaskRemoved()) {
+                clearAllTabWebViews()
+                clearBrowserSession()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
         stopPlaybackService()
         super.onTaskRemoved(rootIntent)
     }
@@ -385,12 +406,7 @@ class PeachMediaService : Service() {
         isServiceRunning = false
         releaseLocks()
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
             val manager = getSystemService(NotificationManager::class.java)
             manager?.cancel(NOTIFICATION_ID)
         } catch (_: Exception) {}
@@ -432,11 +448,7 @@ class PeachMediaService : Service() {
                     putExtra(EXTRA_ARTIST, artist)
                     putExtra(EXTRA_IS_PLAYING, isPlaying)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                context.startForegroundService(intent)
                 isServiceRunning = true
             } catch (e: Exception) {
                 isServiceRunning = false

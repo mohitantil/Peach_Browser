@@ -63,13 +63,109 @@ import androidx.webkit.WebViewFeature
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.ui.theme.PeachColors
+import com.example.peachbrowser.util.AndroidContextHolder
 import com.example.peachbrowser.util.SessionPermissionManager
 import com.example.peachbrowser.util.UrlSanitizer
 import com.example.peachbrowser.util.clearBrowserSession
+import com.example.peachbrowser.util.requestPostNotificationsLazilyIfNeeded
+import com.example.peachbrowser.util.revokeOsSensorPermissionsOnKill
 import org.koin.compose.koinInject
 import java.util.concurrent.ConcurrentHashMap
 
 private val sessionEntropySalt = kotlin.random.Random.nextInt(10000, 999999)
+
+private val MEDIA_STREAM_TRACKER_SCRIPT = """
+(function() {
+    if (window.__PEACH_MEDIA_STREAM_HOOKED__) return;
+    window.__PEACH_MEDIA_STREAM_HOOKED__ = true;
+    window.__PEACH_ACTIVE_MEDIA_STREAMS__ = window.__PEACH_ACTIVE_MEDIA_STREAMS__ || [];
+
+    function trackStream(stream) {
+        if (!stream || typeof stream.getTracks !== 'function') return stream;
+        try {
+            if (window.__PEACH_ACTIVE_MEDIA_STREAMS__.indexOf(stream) === -1) {
+                window.__PEACH_ACTIVE_MEDIA_STREAMS__.push(stream);
+            }
+            var tracks = stream.getTracks();
+            for (var i = 0; i < tracks.length; i++) {
+                (function(t) {
+                    if (t && typeof t.addEventListener === 'function') {
+                        t.addEventListener('ended', function() {
+                            try {
+                                var allEnded = stream.getTracks().every(function(tr) {
+                                    return tr.readyState === 'ended';
+                                });
+                                if (allEnded) {
+                                    var idx = window.__PEACH_ACTIVE_MEDIA_STREAMS__.indexOf(stream);
+                                    if (idx !== -1) window.__PEACH_ACTIVE_MEDIA_STREAMS__.splice(idx, 1);
+                                }
+                            } catch (_) {}
+                        }, { once: true });
+                    }
+                })(tracks[i]);
+            }
+        } catch (_) {}
+        return stream;
+    }
+
+    window.__PEACH_STOP_MEDIA_STREAMS__ = function() {
+        try {
+            var list = window.__PEACH_ACTIVE_MEDIA_STREAMS__ || [];
+            for (var i = 0; i < list.length; i++) {
+                try {
+                    var s = list[i];
+                    if (s && typeof s.getTracks === 'function') {
+                        var tracks = s.getTracks();
+                        for (var j = 0; j < tracks.length; j++) {
+                            try { tracks[j].stop(); } catch (_) {}
+                        }
+                    }
+                } catch (_) {}
+            }
+            window.__PEACH_ACTIVE_MEDIA_STREAMS__ = [];
+        } catch (_) {}
+        try {
+            var els = document.querySelectorAll('video, audio');
+            for (var k = 0; k < els.length; k++) {
+                try {
+                    var el = els[k];
+                    if (el.srcObject && typeof el.srcObject.getTracks === 'function') {
+                        var elTracks = el.srcObject.getTracks();
+                        for (var m = 0; m < elTracks.length; m++) {
+                            try { elTracks[m].stop(); } catch (_) {}
+                        }
+                        el.srcObject = null;
+                    }
+                } catch (_) {}
+            }
+        } catch (_) {}
+    };
+
+    try {
+        if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+            var origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getUserMedia = function(constraints) {
+                return origGetUserMedia(constraints).then(function(stream) {
+                    return trackStream(stream);
+                });
+            };
+        }
+        if (typeof navigator.getUserMedia === 'function') {
+            var origLegacyGum = navigator.getUserMedia.bind(navigator);
+            navigator.getUserMedia = function(constraints, successCb, errorCb) {
+                return origLegacyGum(
+                    constraints,
+                    function(stream) {
+                        trackStream(stream);
+                        if (typeof successCb === 'function') successCb(stream);
+                    },
+                    errorCb
+                );
+            };
+        }
+    } catch (_) {}
+})();
+""".trimIndent()
 
 private fun loadAssetScript(context: Context, fileName: String): String {
     return try {
@@ -123,6 +219,7 @@ actual fun PeachWebView(
 
     var lastLoadedUrl by remember(tabId) { mutableStateOf<String?>(null) }
     var renderGeneration by remember(tabId) { mutableIntStateOf(0) }
+    val poolResetVersion by AndroidTabWebViewPool.observeTabResetVersion(tabId).collectAsState(initial = 0)
     var recoveryUrl by remember(tabId) { mutableStateOf<String?>(null) }
     var longPressedImageUrl by remember { mutableStateOf<String?>(null) }
     var pendingPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
@@ -148,44 +245,64 @@ actual fun PeachWebView(
     ) { permissions ->
         val pendingReq = pendingPermissionRequest
         pendingPermissionRequest = null
+        val anySensorGranted = (permissions[Manifest.permission.CAMERA] == true) ||
+            (permissions[Manifest.permission.RECORD_AUDIO] == true)
+        if (anySensorGranted) {
+            revokeOsSensorPermissionsOnKill(context)
+        }
         if (pendingReq != null) {
             val allGranted = permissions.isNotEmpty() && permissions.entries.all { it.value }
             if (allGranted) {
                 if (!pendingOriginPrompts.contains(pendingReq)) {
+                    AndroidContextHolder.isSensorConsentFlowActive = true
                     pendingOriginPrompts.add(pendingReq)
                 }
             } else {
+                AndroidContextHolder.isSensorConsentFlowActive = pendingOriginPrompts.isNotEmpty()
                 try { pendingReq.deny() } catch (_: Exception) {}
             }
+        } else {
+            AndroidContextHolder.isSensorConsentFlowActive = pendingOriginPrompts.isNotEmpty()
         }
     }
 
     val handlePermissionRequest: (PermissionRequest) -> Unit = { request ->
-        val originStr = request.origin.toString()
-        if (SessionPermissionManager.hasAllResources(tabId, originStr, request.resources)) {
-            try { request.grant(request.resources) } catch (_: Exception) {}
-        } else {
-            val requiredOsPermissions = mutableListOf<String>()
-            for (res in request.resources) {
-                if (res == PermissionRequest.RESOURCE_VIDEO_CAPTURE &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    requiredOsPermissions.add(Manifest.permission.CAMERA)
-                } else if (res == PermissionRequest.RESOURCE_AUDIO_CAPTURE &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    requiredOsPermissions.add(Manifest.permission.RECORD_AUDIO)
-                }
-            }
+        val sensorResources = request.resources.filter {
+            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        }.toTypedArray()
 
-            if (requiredOsPermissions.isNotEmpty()) {
-                pendingPermissionRequest?.takeIf { it != request }?.let { prev ->
-                    try { prev.deny() } catch (_: Exception) {}
+        if (sensorResources.isEmpty()) {
+            try { request.deny() } catch (_: Exception) {}
+        } else {
+            val originStr = request.origin.toString()
+            if (SessionPermissionManager.hasAllResources(tabId, originStr, sensorResources)) {
+                try { request.grant(sensorResources) } catch (_: Exception) {}
+            } else {
+                val requiredOsPermissions = mutableListOf<String>()
+                for (res in sensorResources) {
+                    if (res == PermissionRequest.RESOURCE_VIDEO_CAPTURE &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requiredOsPermissions.add(Manifest.permission.CAMERA)
+                    } else if (res == PermissionRequest.RESOURCE_AUDIO_CAPTURE &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requiredOsPermissions.add(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
-                pendingPermissionRequest = request
-                permissionLauncher.launch(requiredOsPermissions.toTypedArray())
-            } else if (!pendingOriginPrompts.contains(request)) {
-                pendingOriginPrompts.add(request)
+
+                if (requiredOsPermissions.isNotEmpty()) {
+                    pendingPermissionRequest?.takeIf { it != request }?.let { prev ->
+                        try { prev.deny() } catch (_: Exception) {}
+                    }
+                    pendingPermissionRequest = request
+                    AndroidContextHolder.isSensorConsentFlowActive = true
+                    permissionLauncher.launch(requiredOsPermissions.toTypedArray())
+                } else if (!pendingOriginPrompts.contains(request)) {
+                    AndroidContextHolder.isSensorConsentFlowActive = true
+                    pendingOriginPrompts.add(request)
+                }
             }
         }
     }
@@ -193,14 +310,17 @@ actual fun PeachWebView(
     val handlePermissionRequestCanceled: (PermissionRequest) -> Unit = { request ->
         if (pendingPermissionRequest == request) pendingPermissionRequest = null
         pendingOriginPrompts.remove(request)
+        AndroidContextHolder.isSensorConsentFlowActive =
+            pendingPermissionRequest != null || pendingOriginPrompts.isNotEmpty()
     }
 
-    key(tabId, renderGeneration) {
+    key(tabId, renderGeneration, poolResetVersion) {
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             AdBlocker.globalShieldEnabled = browserState.isAdBlockEnabled
             AdBlocker.globalSiteExceptions = browserState.siteExceptions
+            AdBlocker.globalSiteShieldOverrides = browserState.siteShieldOverrides
             AdBlocker.ensureServiceWorkerHooked()
 
             AndroidTabWebViewPool.getOrCreate(tabId, ctx) { c ->
@@ -326,11 +446,13 @@ actual fun PeachWebView(
 
                         override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                             super.onPageStarted(view, pageUrl, favicon)
+                            AndroidTabWebViewPool.stopTabMediaStreams(tabId)
                             SessionPermissionManager.clearTabPermissions(tabId)
                             pendingOriginPrompts.forEach { req ->
                                 try { req.deny() } catch (_: Exception) {}
                             }
                             pendingOriginPrompts.clear()
+                            AndroidContextHolder.isSensorConsentFlowActive = pendingPermissionRequest != null
                             val canBack = if (view is PeachNativeWebView) view.canGoBackSmartly() else (view?.canGoBack() == true)
                             controller?.isLoading = true
                             controller?.canGoBack = canBack
@@ -375,6 +497,7 @@ actual fun PeachWebView(
                             )
 
                             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                view?.evaluateJavascript(MEDIA_STREAM_TRACKER_SCRIPT, null)
                                 if (isShieldActive && shieldScript.isNotBlank()) {
                                     view?.evaluateJavascript(shieldScript, null)
                                 }
@@ -929,6 +1052,7 @@ actual fun PeachWebView(
 
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                         try {
+                            WebViewCompat.addDocumentStartJavaScript(this, MEDIA_STREAM_TRACKER_SCRIPT, setOf("*"))
                             if (shieldScript.isNotBlank()) {
                                 WebViewCompat.addDocumentStartJavaScript(this, shieldScript, setOf("*"))
                             }
@@ -944,7 +1068,9 @@ actual fun PeachWebView(
                         } catch (_: Exception) {}
                     }
 
-                    val startUrl = recoveryUrl?.takeIf { it.isNotBlank() } ?: url
+                    val startUrl = recoveryUrl?.takeIf { it.isNotBlank() }
+                        ?: AndroidTabWebViewPool.consumeResetRecoveryUrl(tabId)?.takeIf { it.isNotBlank() }
+                        ?: url
                     if (startUrl.isNotBlank()) {
                         recoveryUrl = null
                         lastLoadedUrl = startUrl
@@ -971,6 +1097,7 @@ actual fun PeachWebView(
 
             AdBlocker.globalShieldEnabled = browserState.isAdBlockEnabled
             AdBlocker.globalSiteExceptions = browserState.siteExceptions
+            AdBlocker.globalSiteShieldOverrides = browserState.siteShieldOverrides
 
             webView.isBackgroundPlayActive = browserState.isBackgroundPlayEnabled
             webView.isShieldEnabled = browserState.isAdBlockEnabled
@@ -1096,8 +1223,12 @@ actual fun PeachWebView(
         val req = activeOriginPrompt
         val origin = req.origin.toString()
         val host = UrlSanitizer.extractHost(origin).ifBlank { origin }
-        val hasCam = req.resources.any { it.contains("VIDEO_CAPTURE", ignoreCase = true) }
-        val hasMic = req.resources.any { it.contains("AUDIO_CAPTURE", ignoreCase = true) }
+        val sensorResources = req.resources.filter {
+            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        }.toTypedArray()
+        val hasCam = sensorResources.any { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }
+        val hasMic = sensorResources.any { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
         val sensorNames = when {
             hasCam && hasMic -> "camera and microphone"
             hasCam -> "camera"
@@ -1109,6 +1240,8 @@ actual fun PeachWebView(
             onDismissRequest = {
                 try { req.deny() } catch (_: Exception) {}
                 pendingOriginPrompts.remove(req)
+                AndroidContextHolder.isSensorConsentFlowActive =
+                    pendingPermissionRequest != null || pendingOriginPrompts.isNotEmpty()
             },
             title = {
                 Text(
@@ -1130,10 +1263,18 @@ actual fun PeachWebView(
             confirmButton = {
                 Button(
                     onClick = {
-                        val resources = req.resources
-                        SessionPermissionManager.grantResources(tabId, origin, resources)
-                        try { req.grant(resources) } catch (_: Exception) {}
+                        if (sensorResources.isNotEmpty()) {
+                            SessionPermissionManager.grantResources(tabId, origin, sensorResources)
+                            try { req.grant(sensorResources) } catch (_: Exception) {}
+                        } else {
+                            try { req.deny() } catch (_: Exception) {}
+                        }
                         pendingOriginPrompts.remove(req)
+                        AndroidContextHolder.isSensorConsentFlowActive =
+                            pendingPermissionRequest != null || pendingOriginPrompts.isNotEmpty()
+                        if (!AndroidContextHolder.isSensorConsentFlowActive && sensorResources.isNotEmpty()) {
+                            requestPostNotificationsLazilyIfNeeded(activity)
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent)
                 ) {
@@ -1145,6 +1286,8 @@ actual fun PeachWebView(
                     onClick = {
                         try { req.deny() } catch (_: Exception) {}
                         pendingOriginPrompts.remove(req)
+                        AndroidContextHolder.isSensorConsentFlowActive =
+                            pendingPermissionRequest != null || pendingOriginPrompts.isNotEmpty()
                     }
                 ) {
                     Text("Block", fontFamily = FontFamily.SansSerif, color = PeachColors.Accent)
@@ -1172,6 +1315,7 @@ actual fun PeachWebView(
             }
             pendingOriginPrompts.clear()
             pendingPermissionRequest = null
+            AndroidContextHolder.isSensorConsentFlowActive = false
             if (activity?.isFinishing == true) {
                 SessionPermissionManager.clearAllPermissions()
                 if (clearOnExitEnabled) clearBrowserSession()

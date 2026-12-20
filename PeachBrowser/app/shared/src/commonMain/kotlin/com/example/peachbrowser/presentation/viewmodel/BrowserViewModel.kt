@@ -680,7 +680,7 @@ class BrowserViewModel(
                         currentState.siteExceptions
                     }
                     val existingOverride = currentState.siteShieldOverrides[cleanHost]
-                    val globalShieldsDefaultOn = currentState.isAdBlockEnabled || currentState.isTrackingProtectionEnabled
+                    val globalShieldsDefaultOn = currentState.isAdBlockEnabled
                     val updatedOverrides = when {
                         existingOverride != null && !existingOverride.shieldsUp -> {
                             if (globalShieldsDefaultOn) {

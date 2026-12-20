@@ -6,6 +6,7 @@ import android.webkit.WebResourceResponse
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewFeature
+import com.example.peachbrowser.presentation.mvi.SiteShieldConfig
 import com.example.peachbrowser.util.UrlSanitizer
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +94,9 @@ object AdBlocker {
     var globalSiteExceptions: Set<String> = emptySet()
 
     @Volatile
+    var globalSiteShieldOverrides: Map<String, SiteShieldConfig> = emptyMap()
+
+    @Volatile
     var currentMainFrameHost: String = ""
 
     @Volatile
@@ -129,6 +133,36 @@ object AdBlocker {
         return domainSet.any { clean == it || clean.endsWith(".$it") }
     }
 
+    private fun findLongestOverride(host: String): SiteShieldConfig? {
+        val cleanHost = UrlSanitizer.extractHost(host)
+        if (cleanHost.isBlank()) return null
+        return globalSiteShieldOverrides.entries
+            .filter { cleanHost == it.key || cleanHost.endsWith(".${it.key}") }
+            .maxByOrNull { it.key.length }
+            ?.value
+    }
+
+    fun isShieldActiveForHost(host: String): Boolean {
+        val cleanHost = UrlSanitizer.extractHost(host)
+        val cleanMain = UrlSanitizer.extractHost(currentMainFrameHost)
+        if (cleanHost.isNotBlank() && isDomainMatching(cleanHost, globalSiteExceptions)) {
+            return false
+        }
+        if (cleanHost.isBlank() && cleanMain.isNotBlank() && isDomainMatching(cleanMain, globalSiteExceptions)) {
+            return false
+        }
+        val override = if (cleanHost.isNotBlank()) {
+            findLongestOverride(cleanHost)
+        } else {
+            findLongestOverride(cleanMain)
+        }
+        return if (override != null) {
+            override.shieldsUp && override.blockTrackersAndAds
+        } else {
+            globalShieldEnabled
+        }
+    }
+
     fun isAdRequest(url: Uri): Boolean {
         val host = (url.host ?: "").trimEnd('.').lowercase()
         if (host.isBlank()) return false
@@ -160,7 +194,7 @@ object AdBlocker {
             val controller = ServiceWorkerControllerCompat.getInstance()
             controller.setServiceWorkerClient(object : ServiceWorkerClientCompat() {
                 override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                    if (!globalShieldEnabled || request.isForMainFrame) return null
+                    if (request.isForMainFrame) return null
                     val reqUri = request.url ?: return null
                     val reqHost = (reqUri.host ?: "").lowercase()
                     if (reqHost.isBlank()) return null
@@ -177,8 +211,12 @@ object AdBlocker {
                     ) {
                         return null
                     }
+                    val targetHost = originHost.ifBlank { reqHost }
+                    if (!isShieldActiveForHost(targetHost)) {
+                        return null
+                    }
                     if (isAdRequest(reqUri)) {
-                        recordBlocked(originHost.ifBlank { reqHost })
+                        recordBlocked(targetHost)
                         return createEmptyResponse()
                     }
                     return null

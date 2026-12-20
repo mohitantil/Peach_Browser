@@ -8,7 +8,10 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewDatabase
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -16,30 +19,96 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun deleteWebViewCacheDirectories(context: Context) {
+    val cacheDirs = listOf(
+        File(context.cacheDir, "WebView"),
+        File(context.cacheDir, "org.chromium.android_webview"),
+        File(context.cacheDir, "Code Cache")
+    )
+    for (dir in cacheDirs) {
+        try {
+            if (dir.exists()) dir.deleteRecursively()
+        } catch (_: Exception) {}
+    }
+}
+
+/**
+ * Synchronously deletes persisted Chromium profile and cache directories before any
+ * WebView or CookieManager is instantiated in the process.
+ */
+fun clearWebViewFilesPreInit(context: Context) {
+    try {
+        com.example.peachbrowser.webview.AdBlocker.resetAllCounts()
+    } catch (_: Exception) {}
+
+    val profileDirs = linkedSetOf<File>().apply {
+        try { add(File(context.dataDir, "app_webview")) } catch (_: Exception) {}
+        try { add(context.getDir("webview", Context.MODE_PRIVATE)) } catch (_: Exception) {}
+    }
+    for (dir in profileDirs) {
+        try {
+            if (dir.exists()) dir.deleteRecursively()
+        } catch (_: Exception) {}
+    }
+    deleteWebViewCacheDirectories(context)
+}
+
 actual fun clearBrowserSession() {
     try {
         com.example.peachbrowser.webview.AdBlocker.resetAllCounts()
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.removeAllCookies(null)
-        cookieManager.removeSessionCookies(null)
-        cookieManager.flush()
-        WebStorage.getInstance().deleteAllData()
-
-        AndroidContextHolder.context?.let { ctx ->
-            Handler(Looper.getMainLooper()).post {
-                try {
-                    val dummyWv = WebView(ctx)
-                    dummyWv.clearCache(true)
-                    dummyWv.clearFormData()
-                    dummyWv.destroy()
-                } catch (_: Exception) {}
-            }
+        val ctx = AndroidContextHolder.context
+        val clearAction = {
             try {
-                val webViewCacheDir = File(ctx.cacheDir, "org.chromium.android_webview")
-                if (webViewCacheDir.exists()) webViewCacheDir.deleteRecursively()
-                val defaultWvCache = File(ctx.cacheDir, "WebView")
-                if (defaultWvCache.exists()) defaultWvCache.deleteRecursively()
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeAllCookies(null)
+                cookieManager.removeSessionCookies(null)
+                cookieManager.flush()
             } catch (_: Exception) {}
+
+            try {
+                WebStorage.getInstance().deleteAllData()
+            } catch (_: Exception) {}
+
+            if (ctx != null) {
+                try {
+                    WebViewDatabase.getInstance(ctx).apply {
+                        clearFormData()
+                        clearHttpAuthUsernamePassword()
+                    }
+                } catch (_: Exception) {}
+
+                try {
+                    WebView(ctx).apply {
+                        clearCache(true)
+                        clearFormData()
+                        destroy()
+                    }
+                } catch (_: Exception) {}
+
+                deleteWebViewCacheDirectories(ctx)
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            clearAction()
+        } else {
+            val latch = CountDownLatch(1)
+            val posted = Handler(Looper.getMainLooper()).post {
+                try {
+                    clearAction()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (posted) {
+                try {
+                    latch.await(1500L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            } else if (ctx != null) {
+                deleteWebViewCacheDirectories(ctx)
+            }
         }
     } catch (e: Exception) {
         e.printStackTrace()

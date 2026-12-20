@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Peach body silhouette -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,43.5 C58,39 67,38.5 74,43.5 C81,48.5 82,58 79,66.5 C75.5,75.5 64,82 54,82.5 C44,82 32.5,75.5 29,66.5 C26,58 27,48.5 34,43.5 C41,38.5 50,39 54,43.5 Z" />
+
+    <!-- Stem silhouette -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M52.5,38.5 C51.5,34 49.5,30.5 47.5,28.5 C46.8,27.7 47.4,26.3 48.6,26 C49.8,25.7 51.2,26.3 52,27.5 C53.8,30.2 55.2,34 55.8,38.2 C54.7,38.8 53.5,38.9 52.5,38.5 Z" />
+
+    <!-- Leaf silhouette -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M56.5,36.8 C57.5,30.5 63.5,25.2 72.5,25.5 C72.8,32.8 66.8,37.8 56.5,36.8 Z" />
+</vector>

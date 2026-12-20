@@ -168,7 +168,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     fun isFarblingActiveForHost(host: String): Boolean {
         if (isSiteException(host)) return false
         val override = findOverride(host)
-        return if (override != null) override.shieldsUp && override.blockFingerprinting else isFarblingEnabled
+        return if (override != null) override.shieldsUp && override.blockFingerprinting else (isShieldEnabled && isFarblingEnabled)
     }
 
     fun isThirdPartyCookieAllowedForHost(host: String): Boolean {

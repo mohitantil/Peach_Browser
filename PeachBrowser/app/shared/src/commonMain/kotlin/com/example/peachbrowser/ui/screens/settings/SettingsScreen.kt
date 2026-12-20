@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.DEFAULT_SITE_EXCEPTIONS
+import com.example.peachbrowser.ui.theme.PeachColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +40,7 @@ fun SettingsScreen(
 ) {
     var showDataClearedSnackbar by remember { mutableStateOf(false) }
     var showAddExceptionDialog by remember { mutableStateOf(false) }
+    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var newExceptionDomain by remember { mutableStateOf("") }
 
     Scaffold(
@@ -366,7 +368,115 @@ fun SettingsScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Section 5: Privacy Policy & Data Safety
+            Text(
+                text = "Privacy Policy & Data Safety",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = PeachColors.Accent,
+                fontFamily = FontFamily.SansSerif,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = PeachColors.Surface,
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPrivacyPolicyDialog = true }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Privacy Policy & Data Safety",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PeachColors.Ink,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Local-only filtering, RAM-only sensors, and fresh sessions.",
+                            fontSize = 12.sp,
+                            color = PeachColors.Muted,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "›",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PeachColors.Accent,
+                        fontFamily = FontFamily.SansSerif
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(32.dp))
+        }
+
+        if (showPrivacyPolicyDialog) {
+            AlertDialog(
+                onDismissRequest = { showPrivacyPolicyDialog = false },
+                containerColor = PeachColors.Surface,
+                title = {
+                    Text(
+                        text = "Privacy Policy & Data Safety",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        color = PeachColors.Ink
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PrivacyPolicySection(
+                            heading = "No Ads, Analytics, or AI",
+                            body = "Peach Browser bundles zero ad networks, analytics SDKs, crash telemetry, or AI assistants. Search queries go directly to your chosen search engine."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Local-Only Filtering",
+                            body = "Ad and tracker blocking, third-party cookie blocking, tracking parameter stripping, and per-session fingerprint protection run strictly on your device."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Fresh-Session Isolation",
+                            body = "With Clear Session on Exit enabled (default), Chromium profile caches, cookies, and WebStorage are cleared on startup, exit, and task removal. Android cloud backups are disabled."
+                        )
+                        PrivacyPolicySection(
+                            heading = "RAM-Only Camera & Microphone",
+                            body = "Sensor access is requested only on demand, held strictly in RAM, and revoked when navigating away, closing the tab, or backgrounding. On Android 13+ (API 33+), OS grants are scheduled for revocation on process kill via revokeSelfPermissionsOnKill (on Android 11–12 / API 30–32, OS grants are managed in system settings while in-app RAM revocation still prompts each session)."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Policy Document (PRIVACY_POLICY.md)",
+                            body = "https://github.com/mohitantil/Peach_Browser"
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showPrivacyPolicyDialog = false }) {
+                        Text(
+                            text = "Close",
+                            color = PeachColors.Accent,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            )
         }
 
         if (showAddExceptionDialog) {
@@ -444,6 +554,30 @@ fun SettingsToggleRow(
                 checkedThumbColor = Color(0xFFF2EDFA),
                 checkedTrackColor = Color(0xFF7E57C2)
             )
+        )
+    }
+}
+
+@Composable
+private fun PrivacyPolicySection(
+    heading: String,
+    body: String
+) {
+    Column {
+        Text(
+            text = heading,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = PeachColors.Ink,
+            fontFamily = FontFamily.SansSerif
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = body,
+            fontSize = 12.sp,
+            color = PeachColors.Muted,
+            fontFamily = FontFamily.SansSerif,
+            lineHeight = 17.sp
         )
     }
 }

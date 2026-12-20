@@ -70,15 +70,14 @@ fun ShieldSheet(
         isSiteException,
         blockedCount,
         browserState.isAdBlockEnabled,
-        browserState.isTrackingProtectionEnabled,
         browserState.isFarblingEnabled,
         browserState.isPrivateMode
     ) {
         matchedOverrideEntry?.value ?: SiteShieldConfig(
-            shieldsUp = !isSiteException && (browserState.isAdBlockEnabled || browserState.isTrackingProtectionEnabled),
+            shieldsUp = !isSiteException && browserState.isAdBlockEnabled,
             blockTrackersAndAds = !isSiteException && browserState.isAdBlockEnabled,
             blockScripts = false,
-            blockFingerprinting = !isSiteException && browserState.isFarblingEnabled,
+            blockFingerprinting = !isSiteException && browserState.isAdBlockEnabled && browserState.isFarblingEnabled,
             blockCookies = !isSiteException && (browserState.isAdBlockEnabled || browserState.isPrivateMode),
             blockedCount = blockedCount
         )
@@ -192,6 +191,29 @@ fun ShieldSheet(
                     onCheckedChange = { checked ->
                         if (isSiteException && checked) {
                             onEnableSiteShields(host)
+                        } else if (checked && !shieldsUp) {
+                            val allFiltersDisabled = !blockTrackers && !blockScripts && !blockFingerprinting && !blockCookies
+                            val nextBlockTrackers = true
+                            val nextBlockFingerprinting = if (!hasOverride || allFiltersDisabled) {
+                                browserState.isFarblingEnabled
+                            } else {
+                                blockFingerprinting
+                            }
+                            val nextBlockCookies = if (!hasOverride || allFiltersDisabled) {
+                                true
+                            } else {
+                                blockCookies
+                            }
+                            shieldsUp = true
+                            blockTrackers = nextBlockTrackers
+                            blockFingerprinting = nextBlockFingerprinting
+                            blockCookies = nextBlockCookies
+                            emitUpdate(
+                                newShieldsUp = true,
+                                newBlockTrackers = nextBlockTrackers,
+                                newBlockFingerprinting = nextBlockFingerprinting,
+                                newBlockCookies = nextBlockCookies
+                            )
                         } else {
                             shieldsUp = checked
                             emitUpdate(newShieldsUp = checked)

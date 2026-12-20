@@ -40,7 +40,7 @@ enum class SearchEngine(
         displayName = "Bing",
         searchUrlTemplate = "https://www.bing.com/search?q=%s",
         iconEmoji = "🔎",
-        description = "Microsoft intelligent web search"
+        description = "Web search by Microsoft"
     );
 
     fun buildSearchUrl(query: String): String {

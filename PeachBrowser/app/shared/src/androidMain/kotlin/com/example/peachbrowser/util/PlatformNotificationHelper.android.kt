@@ -1,14 +1,19 @@
 package com.example.peachbrowser.util
 
+import android.Manifest
+import android.app.Activity
 import android.app.DownloadManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.peachbrowser.presentation.mvi.DownloadItem
 import java.io.File
 import java.lang.ref.WeakReference
@@ -17,11 +22,56 @@ object AndroidContextHolder {
     @Volatile
     var context: Context? = null
     @Volatile
-    var currentActivity: WeakReference<android.app.Activity>? = null
+    var currentActivity: WeakReference<Activity>? = null
+    @Volatile
+    var isSensorConsentFlowActive: Boolean = false
+    @Volatile
+    var hasRequestedNotificationPermission: Boolean = false
 }
 
 private const val SENSOR_NOTIFICATION_ID = 8080
 private const val SENSOR_CHANNEL_ID = "peach_sensors_channel"
+private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 9001
+
+fun revokeOsSensorPermissionsOnKill(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        try {
+            val appCtx = context.applicationContext ?: context
+            val sensorPerms = listOf(
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO
+            )
+            val granted = sensorPerms.filter { perm ->
+                ContextCompat.checkSelfPermission(appCtx, perm) == PackageManager.PERMISSION_GRANTED
+            }
+            if (granted.isNotEmpty()) {
+                appCtx.revokeSelfPermissionsOnKill(granted)
+            }
+        } catch (_: SecurityException) {
+        } catch (_: IllegalArgumentException) {
+        } catch (_: Exception) {
+        }
+    }
+}
+
+fun requestPostNotificationsLazilyIfNeeded(activity: Activity?) {
+    if (activity == null || activity.isFinishing || activity.isDestroyed) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (AndroidContextHolder.isSensorConsentFlowActive) return
+    if (AndroidContextHolder.hasRequestedNotificationPermission) return
+    if (ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        AndroidContextHolder.hasRequestedNotificationPermission = true
+        return
+    }
+    AndroidContextHolder.hasRequestedNotificationPermission = true
+    ActivityCompat.requestPermissions(
+        activity,
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+        NOTIFICATION_PERMISSION_REQUEST_CODE
+    )
+}
 
 internal fun sanitizeDownloadFileName(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
@@ -32,19 +82,22 @@ internal fun sanitizeDownloadFileName(raw: String?): String? {
 
 actual fun postSensorNotification(origin: String, sensors: Set<SensorType>) {
     val ctx = AndroidContextHolder.context ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        return
+    }
     try {
         val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                SENSOR_CHANNEL_ID,
-                "Privacy Sensors",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Shows live status when camera or microphone is in use by a webpage"
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            SENSOR_CHANNEL_ID,
+            "Privacy Sensors",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows live status when camera or microphone is in use by a webpage"
+            setShowBadge(false)
         }
+        manager.createNotificationChannel(channel)
 
         val sensorLabels = sensors.map {
             when (it) {
