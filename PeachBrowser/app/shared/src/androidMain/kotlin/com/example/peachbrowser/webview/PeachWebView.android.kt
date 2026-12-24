@@ -167,11 +167,16 @@ private val MEDIA_STREAM_TRACKER_SCRIPT = """
 })();
 """.trimIndent()
 
+// These four packaged assets are immutable across tab switches.
+private val scriptCache = mutableMapOf<String, String>()
+
 private fun loadAssetScript(context: Context, fileName: String): String {
-    return try {
-        context.assets.open(fileName).bufferedReader().use { it.readText() }
-    } catch (_: Exception) {
-        ""
+    return scriptCache.getOrPut(fileName) {
+        try {
+            context.assets.open(fileName).bufferedReader().use { it.readText() }
+        } catch (_: java.io.IOException) {
+            return ""
+        }
     }
 }
 
@@ -472,13 +477,9 @@ actual fun PeachWebView(
                                 )
                             )
                             val currentHost = UrlSanitizer.extractHost(pageUrl ?: "")
-                            if (tabId == browserViewModel.state.value.activeTabId &&
-                                currentHost.isNotBlank() &&
-                                currentMainFrameHost.isNotBlank() &&
-                                currentHost != UrlSanitizer.extractHost(currentMainFrameHost)
-                            ) {
-                                browserViewModel.processIntent(BrowserIntent.SetAudioPlaying(false))
-                                browserViewModel.processIntent(BrowserIntent.UpdateMediaMetadata("", "", "", false))
+                            hasPlayingMedia = false
+                            if (tabId == browserViewModel.state.value.mediaTabId) {
+                                browserViewModel.processIntent(BrowserIntent.UpdateMediaMetadata("", "", "", false, tabId))
                             }
                             if (currentHost.isNotBlank()) {
                                 currentMainFrameHost = currentHost
@@ -976,22 +977,22 @@ actual fun PeachWebView(
                         object {
                             @JavascriptInterface
                             fun onMediaStateChanged(isPlaying: Boolean) {
-                                post {
-                                    browserViewModel.processIntent(BrowserIntent.SetAudioPlaying(isPlaying))
+                                mainHandler.post {
+                                    if (AndroidTabWebViewPool.get(tabId) !== nativeWebView) return@post
+                                    nativeWebView.hasPlayingMedia = isPlaying
+                                    browserViewModel.processIntent(BrowserIntent.SetAudioPlaying(isPlaying, tabId))
                                 }
                             }
 
                             @JavascriptInterface
                             fun onMediaMetadataUpdated(title: String, artist: String, artworkUrl: String, isPlaying: Boolean) {
-                                post {
+                                mainHandler.post {
+                                    if (AndroidTabWebViewPool.get(tabId) !== nativeWebView) return@post
                                     browserViewModel.processIntent(
-                                        BrowserIntent.UpdateMediaMetadata(title, artist, artworkUrl, isPlaying)
+                                        BrowserIntent.UpdateMediaMetadata(title, artist, artworkUrl, isPlaying, tabId)
                                     )
                                 }
                             }
-
-                            @JavascriptInterface
-                            fun isAppBackgrounded(): Boolean = AppBackgroundTracker.isBackgrounded
 
                             @JavascriptInterface
                             fun isShieldActive(host: String): Boolean {
@@ -1028,7 +1029,7 @@ actual fun PeachWebView(
                     onFullscreenChanged = { isFullscreen -> controller?.isCustomViewShowing = isFullscreen }
                     controller?.hideCustomViewAction = { hideCustomViewIfShowing() }
                     controller?.pauseMediaAction = { AndroidTabWebViewPool.pauseAllMedia() }
-                    controller?.resumeMediaAction = { AndroidTabWebViewPool.resumeActiveMedia() }
+                    controller?.resumeMediaAction = { browserViewModel.state.value.mediaTabId?.let { AndroidTabWebViewPool.resumeActiveMedia(it) } }
                     controller?.goBackAction = {
                         if (!goBackSmartly()) {
                             controller.canGoBack = false
@@ -1093,7 +1094,7 @@ actual fun PeachWebView(
             webView.onFullscreenChanged = { isFullscreen -> controller?.isCustomViewShowing = isFullscreen }
             controller?.hideCustomViewAction = { webView.hideCustomViewIfShowing() }
             controller?.pauseMediaAction = { AndroidTabWebViewPool.pauseAllMedia() }
-            controller?.resumeMediaAction = { AndroidTabWebViewPool.resumeActiveMedia() }
+            controller?.resumeMediaAction = { browserViewModel.state.value.mediaTabId?.let { AndroidTabWebViewPool.resumeActiveMedia(it) } }
 
             AdBlocker.globalShieldEnabled = browserState.isAdBlockEnabled
             AdBlocker.globalSiteExceptions = browserState.siteExceptions

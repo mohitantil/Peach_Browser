@@ -1,11 +1,14 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.example.peachbrowser.webview
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.interop.UIKitView
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
+import com.example.peachbrowser.presentation.mvi.BrowserState
+import kotlinx.serialization.json.JsonPrimitive
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
-import kotlinx.cinterop.ExperimentalForeignApi
 import org.koin.compose.koinInject
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSBundle
@@ -22,8 +25,46 @@ import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
 
-@OptIn(ExperimentalForeignApi::class)
 private val iosSessionEntropySalt = kotlin.random.Random.nextInt(10000, 999999)
+
+private val playbackScripts by lazy {
+    listOf("privacy_shield", "background_playback", "farbling", "media_detector").mapNotNull { name ->
+        val path = NSBundle.mainBundle.pathForResource("$name.bundle", "js") ?: return@mapNotNull null
+        NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
+    }
+}
+
+// WKUserScripts run before Compose can evaluate JS. Resolve each new document's
+// hostname at that point, including navigations inside the pooled WebView.
+private fun WKUserContentController.installScripts(state: BrowserState) {
+    val exceptions = state.siteExceptions.joinToString { JsonPrimitive(it).toString() }
+    val overrides = state.siteShieldOverrides.entries.sortedByDescending { it.key.length }.joinToString { (host, rule) ->
+        "[${JsonPrimitive(host)}, ${rule.shieldsUp && rule.blockTrackersAndAds}, ${rule.shieldsUp && rule.blockFingerprinting}]"
+    }
+    val settings = """
+        window.__PEACH_SESSION_SALT__ = $iosSessionEntropySalt;
+        window.__PEACH_CONFIG__ = (() => {
+            const host = location.hostname.toLowerCase();
+            const matches = domain => host === domain || host.endsWith('.' + domain);
+            const exception = [$exceptions].some(matches);
+            const rule = [$overrides].find(r => matches(r[0]));
+            return {
+                isSiteException: exception,
+                shieldActive: !exception && (rule ? rule[1] : ${state.isAdBlockEnabled}),
+                farblingActive: !exception && (rule ? rule[2] : ${state.isFarblingEnabled}),
+                bgPlayActive: ${state.isBackgroundPlayEnabled}
+            };
+        })();
+    """.trimIndent()
+    removeAllUserScripts()
+    for (script in listOf(settings) + playbackScripts) {
+        addUserScript(WKUserScript(
+            source = script,
+            injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
+            forMainFrameOnly = false
+        ))
+    }
+}
 
 @Composable
 actual fun PeachWebView(
@@ -37,69 +78,19 @@ actual fun PeachWebView(
     var lastLoadedUrl by remember(tabId) { mutableStateOf<String?>(null) }
     var lastReloadTrigger by remember(tabId) { mutableStateOf(browserState.shouldReloadTrigger) }
 
+    IosTabWebViewPool.mediaOwner = {
+        browserViewModel.state.value.takeIf { it.isBackgroundPlayEnabled }?.mediaTabId
+    }
     val wkWebView = remember(tabId) {
         IosTabWebViewPool.getOrCreate(tabId) {
             val config = WKWebViewConfiguration()
             val userContentController = WKUserContentController()
+            userContentController.addScriptMessageHandler(MediaMessageHandler(tabId, browserViewModel), "peachMedia")
 
             // Session-persistent store for active OAuth/Turnstile compatibility, shredded on app exit
             config.websiteDataStore = WKWebsiteDataStore.defaultDataStore()
 
-            // Inject Privacy Shield
-            val bundlePath = NSBundle.mainBundle.pathForResource("privacy_shield.bundle", "js")
-            if (bundlePath != null) {
-                val shieldJs = NSString.stringWithContentsOfFile(bundlePath, NSUTF8StringEncoding, null)
-                if (shieldJs != null) {
-                    val userScript = WKUserScript(
-                        source = shieldJs,
-                        injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
-                        forMainFrameOnly = false
-                    )
-                    userContentController.addUserScript(userScript)
-                }
-            }
-
-            // Inject Background Playback Engine
-            val bgPath = NSBundle.mainBundle.pathForResource("background_playback.bundle", "js")
-            if (bgPath != null) {
-                val bgJs = NSString.stringWithContentsOfFile(bgPath, NSUTF8StringEncoding, null)
-                if (bgJs != null) {
-                    val bgScript = WKUserScript(
-                        source = bgJs,
-                        injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
-                        forMainFrameOnly = false
-                    )
-                    userContentController.addUserScript(bgScript)
-                }
-            }
-
-            // Inject Farbling Anti-Fingerprinting Engine
-            val farblingPath = NSBundle.mainBundle.pathForResource("farbling.bundle", "js")
-            if (farblingPath != null) {
-                val farblingJs = NSString.stringWithContentsOfFile(farblingPath, NSUTF8StringEncoding, null)
-                if (farblingJs != null) {
-                    val farblingScript = WKUserScript(
-                        source = "window.__PEACH_SESSION_SALT__ = $iosSessionEntropySalt;\n" + farblingJs,
-                        injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
-                        forMainFrameOnly = false
-                    )
-                    userContentController.addUserScript(farblingScript)
-                }
-            }
-
-            // Inject Media Detector Engine
-            val mediaDetectorPath = NSBundle.mainBundle.pathForResource("media_detector.bundle", "js")
-            if (mediaDetectorPath != null) {
-                val mdJs = NSString.stringWithContentsOfFile(mediaDetectorPath, NSUTF8StringEncoding, null)
-                if (mdJs != null) {
-                    val mdScript = WKUserScript(
-                        source = mdJs,
-                        injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentEnd,
-                        forMainFrameOnly = false
-                    )
-                    userContentController.addUserScript(mdScript)
-                }
-            }
+            userContentController.installScripts(browserState)
             config.userContentController = userContentController
             config.allowsInlineMediaPlayback = true
             config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone
@@ -127,18 +118,16 @@ actual fun PeachWebView(
     controller?.goForwardAction = { if (wkWebView.canGoForward) wkWebView.goForward() }
     controller?.reloadAction = { wkWebView.reload() }
     controller?.stopLoadingAction = { wkWebView.stopLoading() }
-    controller?.pauseMediaAction = {
-        wkWebView.evaluateJavaScript("if (window.__PEACH_PAUSE_ALL_MEDIA__) window.__PEACH_PAUSE_ALL_MEDIA__(); else document.querySelectorAll('video, audio').forEach(function(e){e.pause();});", null)
-    }
+    controller?.pauseMediaAction = { IosTabWebViewPool.pauseAll() }
     controller?.resumeMediaAction = {
-        wkWebView.evaluateJavaScript("if (window.__PEACH_RESUME_ALL_MEDIA__) window.__PEACH_RESUME_ALL_MEDIA__(); else document.querySelectorAll('video, audio').forEach(function(e){e.play();});", null)
+        browserViewModel.state.value.mediaTabId?.let { IosTabWebViewPool.control(it, "play") }
     }
     controller?.loadUrlAction = { newUrl ->
         lastLoadedUrl = newUrl
         wkWebView.loadRequest(NSURLRequest(NSURL(string = newUrl)))
     }
 
-    if (url.isNotBlank() && lastLoadedUrl == null) {
+    if (url.isNotBlank() && lastLoadedUrl == null && wkWebView.URL == null) {
         lastLoadedUrl = url
         wkWebView.loadRequest(NSURLRequest(NSURL(string = url)))
     }
@@ -150,22 +139,8 @@ actual fun PeachWebView(
             controller?.canGoBack = view.canGoBack
             controller?.canGoForward = view.canGoForward
 
-            val currentHost = com.example.peachbrowser.util.UrlSanitizer.extractHost(view.URL?.absoluteString ?: "")
-            val isException = browserState.siteExceptions.any { currentHost == it || currentHost.endsWith(".$it") }
-            val siteConfig = browserState.siteShieldOverrides.entries
-                .filter { currentHost == it.key || currentHost.endsWith(".${it.key}") }
-                .maxByOrNull { it.key.length }
-                ?.value
-            val isShieldActive = if (isException) false else if (siteConfig != null) (siteConfig.shieldsUp && siteConfig.blockTrackersAndAds) else browserState.isAdBlockEnabled
-            val isFarblingActive = if (isException) false else if (siteConfig != null) (siteConfig.shieldsUp && siteConfig.blockFingerprinting) else browserState.isFarblingEnabled
-            val isBgActive = browserState.isBackgroundPlayEnabled
-
-            view.evaluateJavaScript(
-                "window.__PEACH_CONFIG__ = { shieldActive: $isShieldActive, farblingActive: $isFarblingActive, bgPlayActive: $isBgActive, isSiteException: $isException };",
-                null
-            )
-
             if (lastReloadTrigger != browserState.shouldReloadTrigger) {
+                view.configuration.userContentController.installScripts(browserState)
                 lastReloadTrigger = browserState.shouldReloadTrigger
                 view.reload()
             }

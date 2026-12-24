@@ -272,6 +272,7 @@ class BrowserViewModel(
             activePageTitle = "New Tab",
             activePageContent = "",
             isAudioPlaying = false,
+            mediaTabId = null,
             mediaMetadata = MediaMetadataState(),
             blockedCountsByHost = emptyMap(),
             sessionDownloads = emptyList()
@@ -402,15 +403,17 @@ class BrowserViewModel(
                 _state.value = _state.value.copy(activePageContent = intent.content)
             }
             is BrowserIntent.GoHome -> {
+                val stopMedia = _state.value.mediaTabId == _state.value.activeTabId
                 releaseTabWebView(_state.value.activeTabId)
-                stopPlatformMediaService()
+                if (stopMedia) stopPlatformMediaService()
                 updateCurrentTab { tab ->
                     tab.copy(url = "", title = "New Tab", canGoBack = false, canGoForward = false)
                 }
                 _state.value = _state.value.copy(
                     activePageTitle = "New Tab",
-                    isAudioPlaying = false,
-                    mediaMetadata = MediaMetadataState()
+                    isAudioPlaying = !stopMedia && _state.value.isAudioPlaying,
+                    mediaTabId = if (stopMedia) null else _state.value.mediaTabId,
+                    mediaMetadata = if (stopMedia) MediaMetadataState() else _state.value.mediaMetadata
                 )
             }
             is BrowserIntent.ResetToCleanSession -> {
@@ -481,7 +484,8 @@ class BrowserViewModel(
             }
             is BrowserIntent.CloseTab -> {
                 val isClosingActive = _state.value.activeTabId == intent.tabId
-                if (isClosingActive) {
+                val closingMedia = _state.value.mediaTabId == intent.tabId
+                if (closingMedia) {
                     stopPlatformMediaService()
                 }
                 releaseTabWebView(intent.tabId)
@@ -501,8 +505,9 @@ class BrowserViewModel(
                         activeTabId = nextActiveId,
                         tabBackStack = finalBackStack,
                         activePageTitle = nextActiveTab?.title ?: "New Tab",
-                        isAudioPlaying = if (isClosingActive) false else _state.value.isAudioPlaying,
-                        mediaMetadata = if (isClosingActive) MediaMetadataState() else _state.value.mediaMetadata
+                        isAudioPlaying = !closingMedia && _state.value.isAudioPlaying,
+                        mediaTabId = if (closingMedia) null else _state.value.mediaTabId,
+                        mediaMetadata = if (closingMedia) MediaMetadataState() else _state.value.mediaMetadata
                     )
                 } else {
                     val now = currentTimeMillis()
@@ -520,6 +525,7 @@ class BrowserViewModel(
                         tabBackStack = listOf(defaultTab.id),
                         activePageTitle = "New Tab",
                         isAudioPlaying = false,
+                        mediaTabId = null,
                         mediaMetadata = MediaMetadataState()
                     )
                 }
@@ -871,24 +877,35 @@ class BrowserViewModel(
                 }
             }
             is BrowserIntent.SetAudioPlaying -> {
-                if (_state.value.isAudioPlaying != intent.isPlaying) {
+                val id = intent.tabId ?: _state.value.activeTabId
+                if (_state.value.tabs.none { it.id == id } || (!intent.isPlaying && _state.value.mediaTabId != id)) return
+                if (_state.value.isAudioPlaying != intent.isPlaying || id != _state.value.mediaTabId) {
                     _state.value = _state.value.copy(
                         isAudioPlaying = intent.isPlaying,
+                        mediaTabId = id,
                         mediaMetadata = _state.value.mediaMetadata.copy(isPlaying = intent.isPlaying)
                     )
                 }
             }
             is BrowserIntent.UpdateMediaMetadata -> {
-                val cleanTitle = intent.title.ifBlank { _state.value.activePageTitle.ifBlank { "Peach Browser" } }
-                val cleanArtist = intent.artist.ifBlank { normalizeDomain(_state.value.currentUrl) }
+                val id = intent.tabId ?: _state.value.activeTabId
+                val tab = _state.value.tabs.find { it.id == id } ?: return
+                if (!intent.isPlaying && _state.value.mediaTabId != id) return
+                if (!intent.isPlaying && intent.title.isBlank() && intent.artist.isBlank()) {
+                    _state.update { it.copy(mediaTabId = null, isAudioPlaying = false, mediaMetadata = MediaMetadataState()) }
+                    return
+                }
+                val cleanTitle = intent.title.ifBlank { tab.title.ifBlank { "Peach Browser" } }
+                val cleanArtist = intent.artist.ifBlank { normalizeDomain(tab.url) }
                 val updatedMeta = MediaMetadataState(
                     title = cleanTitle,
                     artist = cleanArtist,
                     artworkUrl = intent.artworkUrl,
                     isPlaying = intent.isPlaying
                 )
-                if (_state.value.mediaMetadata != updatedMeta || _state.value.isAudioPlaying != intent.isPlaying) {
+                if (_state.value.mediaTabId != id || _state.value.mediaMetadata != updatedMeta || _state.value.isAudioPlaying != intent.isPlaying) {
                     _state.value = _state.value.copy(
+                        mediaTabId = id,
                         mediaMetadata = updatedMeta,
                         isAudioPlaying = intent.isPlaying
                     )

@@ -11,7 +11,9 @@ import android.content.pm.ServiceInfo
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.net.wifi.WifiManager
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import com.example.peachbrowser.MainActivity
@@ -27,7 +29,28 @@ import org.koin.core.context.GlobalContext
 class PeachMediaService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val mediaTabId: String?
+        get() = GlobalContext.getOrNull()?.getOrNull<BrowserViewModel>()?.state?.value
+            ?.takeIf { it.isBackgroundPlayEnabled }?.mediaTabId
+    private val interruptions by lazy {
+        PlaybackInterruptions(getSystemService(AudioManager::class.java)!!, handler, mainExecutor,
+            { mediaTabId }, { isPlaying })
+    }
+
+    private val dismissIdle = object : Runnable {
+        override fun run() {
+            if (isPlaying) return
+            if (interruptions.awaitingResume) handler.postDelayed(this, 120_000)
+            else stopPlaybackService()
+        }
+    }
+
+    private fun control(action: String) {
+        interruptions.cancel()
+        mediaTabId?.let { AndroidTabWebViewPool.mediaControl(it, action) }
+    }
+
     private var mediaSession: MediaSession? = null
 
     private var currentTitle: String = "Peach Browser"
@@ -40,6 +63,7 @@ class PeachMediaService : Service() {
         super.onCreate()
         createNotificationChannel()
         initMediaSession()
+        interruptions.start()
         if (!startForegroundPlayback()) {
             isServiceRunning = false
             stopSelf()
@@ -51,30 +75,30 @@ class PeachMediaService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     isPlaying = true
-                    AndroidTabWebViewPool.resumeActiveMedia()
+                    control("play")
                     updateMediaSessionAndNotification()
                 }
 
                 override fun onPause() {
                     isPlaying = false
-                    AndroidTabWebViewPool.pauseAllMedia()
+                    control("pause")
                     updateMediaSessionAndNotification()
                 }
 
                 override fun onSkipToNext() {
                     isPlaying = true
-                    AndroidTabWebViewPool.skipToNextMedia()
+                    control("next")
                     updateMediaSessionAndNotification()
                 }
 
                 override fun onSkipToPrevious() {
                     isPlaying = true
-                    AndroidTabWebViewPool.skipToPreviousMedia()
+                    control("previous")
                     updateMediaSessionAndNotification()
                 }
 
                 override fun onStop() {
-                    AndroidTabWebViewPool.pauseAllMedia()
+                    control("pause")
                     stopPlaybackService()
                 }
             })
@@ -86,31 +110,31 @@ class PeachMediaService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                AndroidTabWebViewPool.pauseAllMedia()
+                control("pause")
                 stopPlaybackService()
                 return START_NOT_STICKY
             }
             ACTION_PLAY_PAUSE -> {
                 isPlaying = !isPlaying
                 if (isPlaying) {
-                    AndroidTabWebViewPool.resumeActiveMedia()
+                    control("play")
                 } else {
-                    AndroidTabWebViewPool.pauseAllMedia()
+                    control("pause")
                 }
                 updateMediaSessionAndNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_NEXT -> {
                 isPlaying = true
-                AndroidTabWebViewPool.skipToNextMedia()
+                control("next")
                 updateMediaSessionAndNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_PREV -> {
                 isPlaying = true
-                AndroidTabWebViewPool.skipToPreviousMedia()
+                control("previous")
                 updateMediaSessionAndNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_START, ACTION_UPDATE -> {
                 intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let {
@@ -122,11 +146,15 @@ class PeachMediaService : Service() {
                 if (intent.hasExtra(EXTRA_IS_PLAYING)) {
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 }
+                if (isServiceRunning) {
+                    updateMediaSessionAndNotification()
+                    return START_NOT_STICKY
+                }
                 if (!startForegroundPlayback()) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
 
@@ -134,7 +162,7 @@ class PeachMediaService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun updateMediaSessionState() {
@@ -162,10 +190,12 @@ class PeachMediaService : Service() {
 
     private fun updateMediaSessionAndNotification() {
         updateMediaSessionState()
+        handler.removeCallbacks(dismissIdle)
         if (isPlaying) {
             acquireLocks()
         } else {
             releaseLocks()
+            handler.postDelayed(dismissIdle, 120_000)
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIFICATION_ID, buildNotification())
@@ -209,6 +239,8 @@ class PeachMediaService : Service() {
     }
 
     private fun stopPlaybackService() {
+        handler.removeCallbacks(dismissIdle)
+        interruptions.close()
         isServiceRunning = false
         releaseLocks()
         try {
@@ -240,25 +272,6 @@ class PeachMediaService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-
-        try {
-            if (wifiLock == null) {
-                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                wifiLock = wifiManager?.createWifiLock(
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                    "PeachBrowser::MediaStreamingWifiLock"
-                )?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            wifiLock?.let {
-                if (!it.isHeld) {
-                    it.acquire()
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
     }
 
     private fun releaseLocks() {
@@ -267,15 +280,6 @@ class PeachMediaService : Service() {
                 if (it.isHeld) it.release()
             }
             wakeLock = null
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        try {
-            wifiLock?.let {
-                if (it.isHeld) it.release()
-            }
-            wifiLock = null
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -403,6 +407,8 @@ class PeachMediaService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(dismissIdle)
+        interruptions.close()
         isServiceRunning = false
         releaseLocks()
         try {
@@ -448,7 +454,8 @@ class PeachMediaService : Service() {
                     putExtra(EXTRA_ARTIST, artist)
                     putExtra(EXTRA_IS_PLAYING, isPlaying)
                 }
-                context.startForegroundService(intent)
+                if (isServiceRunning) context.startService(intent)
+                else context.startForegroundService(intent)
                 isServiceRunning = true
             } catch (e: Exception) {
                 isServiceRunning = false

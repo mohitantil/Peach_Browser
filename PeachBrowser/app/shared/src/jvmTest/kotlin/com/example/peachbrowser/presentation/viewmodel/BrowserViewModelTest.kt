@@ -36,6 +36,43 @@ class BrowserViewModelTest {
         return vm to db
     }
 
+    @Test
+    fun backgroundOwnerSurvivesUnrelatedTabsAndIgnoresLateEvents() {
+        val (vm, _) = createViewModel()
+        val player = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.UpdateMediaMetadata("Audio", "Artist", "", true, player))
+        vm.processIntent(BrowserIntent.AddTab("https://example.org"))
+        val reader = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.SetAudioPlaying(false, reader))
+        vm.processIntent(BrowserIntent.GoHome)
+        assertTrue(vm.state.value.isAudioPlaying)
+        assertEquals(player, vm.state.value.mediaTabId)
+        vm.processIntent(BrowserIntent.SetAudioPlaying(false, player))
+        assertFalse(vm.state.value.isAudioPlaying)
+        assertEquals(player, vm.state.value.mediaTabId)
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true, player))
+        vm.processIntent(BrowserIntent.CloseTab(player))
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true, player))
+        assertFalse(vm.state.value.isAudioPlaying)
+        assertEquals(null, vm.state.value.mediaTabId)
+    }
+
+    @Test
+    fun newMediaOwnerIgnoresOldMetadataAndLosesResumeOnNavigation() {
+        val (vm, _) = createViewModel()
+        val first = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true, first))
+        vm.processIntent(BrowserIntent.AddTab("https://www.jiosaavn.com"))
+        val second = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.UpdateMediaMetadata("New", "Artist", "", true, second))
+        vm.processIntent(BrowserIntent.UpdateMediaMetadata("Old", "", "", false, first))
+        assertEquals("New", vm.state.value.mediaMetadata.title)
+        assertEquals(second, vm.state.value.mediaTabId)
+        vm.processIntent(BrowserIntent.UpdateMediaMetadata("", "", "", false, second))
+        assertFalse(vm.state.value.isAudioPlaying)
+        assertEquals(null, vm.state.value.mediaTabId)
+    }
+
     @AfterTest
     fun tearDown() {
         activeScopes.forEach { it.cancel() }

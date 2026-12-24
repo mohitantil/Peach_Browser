@@ -97,6 +97,7 @@ internal fun buildErrorHtml(description: String, failingUrl: String): String {
 }
 
 class PeachNativeWebView(context: Context) : WebView(context) {
+    var hasPlayingMedia = false
     @Volatile var isBackgroundPlayActive: Boolean = true
     @Volatile var isShieldEnabled: Boolean = true
     @Volatile var isFarblingEnabled: Boolean = true
@@ -338,7 +339,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
-        if (isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
+        if (hasPlayingMedia && isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
             super.onWindowVisibilityChanged(View.VISIBLE)
             return
         }
@@ -346,7 +347,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        if (isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
+        if (hasPlayingMedia && isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
             super.dispatchWindowVisibilityChanged(View.VISIBLE)
             return
         }
@@ -354,7 +355,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        if (isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
+        if (hasPlayingMedia && isBackgroundPlayActive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
             super.onVisibilityChanged(changedView, View.VISIBLE)
             return
         }
@@ -362,7 +363,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     override fun onPause() {
-        if (isBackgroundPlayActive) return
+        if (hasPlayingMedia && isBackgroundPlayActive) return
         super.onPause()
     }
 

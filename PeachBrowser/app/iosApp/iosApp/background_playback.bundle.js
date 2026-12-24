@@ -6,174 +6,36 @@
 (function initPeachBackgroundPlayback() {
     'use strict';
 
-    if (typeof window.__PEACH_EXTERNAL_PAUSED__ !== 'boolean') {
-        window.__PEACH_EXTERNAL_PAUSED__ = false;
-    }
-
-    function bridgeCall(name) {
-        try {
-            if (window.PeachNativeBridge && typeof window.PeachNativeBridge[name] === 'function') {
-                return !!window.PeachNativeBridge[name]();
-            }
-        } catch (e) { }
-        return false;
-    }
-
-    function bgPlayEnabled() {
-        try {
-            if (window.PeachNativeBridge && typeof window.PeachNativeBridge.isBackgroundPlayActive === 'function') {
-                return !!window.PeachNativeBridge.isBackgroundPlayActive();
-            }
-        } catch (e) { }
-        try {
-            if (window.__PEACH_CONFIG__ && typeof window.__PEACH_CONFIG__.bgPlayActive === 'boolean') {
-                return !!window.__PEACH_CONFIG__.bgPlayActive;
-            }
-        } catch (e) { }
-        return true;
-    }
-
-    function isAppBackgrounded() {
-        if (bridgeCall('isAppBackgrounded')) return true;
-        return window.__PEACH_APP_BACKGROUNDED__ === true;
-    }
-
-    window.__PEACH_PAUSE_ALL_MEDIA__ = function () {
-        try {
-            window.__PEACH_EXTERNAL_PAUSED__ = true;
-            const mediaElements = document.querySelectorAll('video, audio');
-            mediaElements.forEach(media => {
-                media.__peach_sleep_timer_paused = true;
-                try {
-                    media.pause();
-                } catch (e) { }
-            });
-            if (window.PeachNativeBridge && typeof window.PeachNativeBridge.onMediaStateChanged === 'function') {
-                window.PeachNativeBridge.onMediaStateChanged(false);
-            }
-        } catch (err) { }
-    };
-
-    window.__PEACH_RESUME_ALL_MEDIA__ = function () {
-        try {
-            window.__PEACH_EXTERNAL_PAUSED__ = false;
-            const mediaElements = document.querySelectorAll('video, audio');
-            mediaElements.forEach(media => {
-                media.__peach_sleep_timer_paused = false;
-                if (media.paused && !media.ended && media.currentTime > 0) {
-                    try {
-                        const p = media.play();
-                        if (p !== undefined && p && typeof p.catch === 'function') {
-                            p.catch(() => { });
-                        }
-                    } catch (e) { }
-                }
-            });
-        } catch (err) { }
-    };
-
-    window.__PEACH_DUCK_MEDIA__ = function (duck) {
-        try {
-            const mediaElements = document.querySelectorAll('video, audio');
-            mediaElements.forEach(media => {
-                if (duck) {
-                    if (typeof media.__peach_orig_volume !== 'number') {
-                        media.__peach_orig_volume = media.volume;
-                    }
-                    media.volume = Math.max(0.15, (media.__peach_orig_volume || 1.0) * 0.25);
-                } else if (typeof media.__peach_orig_volume === 'number') {
-                    media.volume = media.__peach_orig_volume;
-                    delete media.__peach_orig_volume;
-                }
-            });
-        } catch (e) { }
-    };
-
-    if (window.__PEACH_BG_PLAYBACK_ACTIVE__) {
-        return;
-    }
-
-    const currentHost = (location.hostname || '').toLowerCase();
-    const streamingDomains = [
-        'youtube.com', 'music.youtube.com', 'youtu.be', 'youtube-nocookie.com',
-        'vimeo.com', 'dailymotion.com', 'twitch.tv', 'soundcloud.com', 'spotify.com',
-        'music.apple.com', 'gaana.com', 'jiosaavn.com', 'wynk.in', 'tidal.com',
-        'deezer.com', 'pandora.com', 'audiomack.com', 'bandcamp.com'
-    ];
-
-    const isStreamingDomain = streamingDomains.some(d => currentHost === d || currentHost.endsWith('.' + d));
-    if (!isStreamingDomain) {
-        return;
-    }
-
-    if (!bgPlayEnabled()) {
-        return;
-    }
-
+    if (window.__PEACH_BG_PLAYBACK_ACTIVE__) return;
     window.__PEACH_BG_PLAYBACK_ACTIVE__ = true;
+    window.__PEACH_PAUSE_ALL_MEDIA__ = () => window.__PEACH_MEDIA_CONTROL__?.('pause');
+    window.__PEACH_RESUME_ALL_MEDIA__ = () => window.__PEACH_MEDIA_CONTROL__?.('play');
 
-    try {
-        const defineVisProperty = (target, prop, val) => {
-            try {
-                Object.defineProperty(target, prop, {
-                    get: () => val,
-                    set: () => { },
-                    configurable: true,
-                    enumerable: true
-                });
-            } catch (e) { }
-        };
-
-        defineVisProperty(document, 'hidden', false);
-        defineVisProperty(document, 'visibilityState', 'visible');
-        defineVisProperty(document, 'webkitHidden', false);
-        defineVisProperty(document, 'webkitVisibilityState', 'visible');
-
-        // Always report focused so YouTube, YT Music, and HTML5 players
-        // know the tab is active and continue autoplay-next seamlessly.
+    function enabled() {
+        const config = window.__PEACH_CONFIG__;
+        return config?.bgPlayActive ?? window.PeachNativeBridge?.isBackgroundPlayActive?.() ?? true;
+    }
+    // Only shield visibility changes during active streaming. Leave the site's
+    // listeners, input focus and pause controls alone, including on idle pages.
+    function keepPlaying() {
+        return window.__PEACH_IS_MEDIA_ACTIVE__ === true && enabled();
+    }
+    for (const name of ['hidden', 'visibilityState', 'webkitHidden', 'webkitVisibilityState']) {
+        const original = Object.getOwnPropertyDescriptor(Document.prototype, name);
+        if (!original?.get) continue;
         try {
-            Object.defineProperty(Document.prototype, 'hasFocus', {
-                value: function hasFocus() { return true; },
-                writable: true,
-                configurable: true
+            Object.defineProperty(document, name, {
+                configurable: true,
+                get() {
+                    if (!keepPlaying()) return original.get.call(document);
+                    return name.endsWith('State') ? 'visible' : false;
+                }
             });
-        } catch (e) { }
-
-        try {
-            Object.defineProperty(document, 'onvisibilitychange', {
-                get: () => null,
-                set: () => { },
-                configurable: true
-            });
-        } catch (e) { }
-
-        const blockedEvents = new Set([
-            'visibilitychange',
-            'webkitvisibilitychange',
-            'mozvisibilitychange'
-        ]);
-
-        const originalAddEventListener = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = function (type, listener, options) {
-            if (blockedEvents.has(type) && (this === document || this === window)) {
-                return;
-            }
-            return originalAddEventListener.apply(this, arguments);
-        };
-
-        blockedEvents.forEach(evtName => {
-            const killer = (e) => { e.stopImmediatePropagation(); };
-            originalAddEventListener.call(window, evtName, killer, true);
-            originalAddEventListener.call(document, evtName, killer, true);
-        });
-
-        // Keep YouTube inactivity watchdog satisfied on YouTube domains only
-        if (currentHost === 'youtube.com' || currentHost.endsWith('.youtube.com')) {
-            window._lact = Date.now();
-            setInterval(() => {
-                try { window._lact = Date.now(); } catch (e) { }
-            }, 20000);
-        }
-
-    } catch (e) { }
+        } catch (_) { }
+    }
+    for (const event of ['visibilitychange', 'webkitvisibilitychange']) {
+        window.addEventListener(event, e => {
+            if (keepPlaying()) e.stopImmediatePropagation();
+        }, true);
+    }
 })();

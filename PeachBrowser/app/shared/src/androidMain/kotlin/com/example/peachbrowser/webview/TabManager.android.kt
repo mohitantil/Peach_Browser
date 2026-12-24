@@ -19,7 +19,6 @@ object AppBackgroundTracker {
 
     fun updateBackgroundState(flag: Boolean) {
         isBackgrounded = flag
-        AndroidTabWebViewPool.setAppBackgrounded(flag)
     }
 
     fun revokeEphemeralSensors() {
@@ -159,21 +158,6 @@ object AndroidTabWebViewPool {
         }
     }
 
-    fun setAppBackgrounded(flag: Boolean) {
-        pool.values.forEach { webView ->
-            try {
-                webView.post {
-                    webView.evaluateJavascript(
-                        "window.__PEACH_APP_BACKGROUNDED__ = $flag;",
-                        null
-                    )
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
-
     fun stopActiveMediaStreams() {
         val keys = pool.keys().toList()
         for (tabId in keys) {
@@ -181,72 +165,31 @@ object AndroidTabWebViewPool {
         }
     }
 
-    fun dispatchMediaControl(action: String) {
-        pool.values.forEach { webView ->
-            try {
-                webView.post {
-                    webView.evaluateJavascript(
-                        """
-                        (function() {
-                            if (typeof window.__PEACH_MEDIA_CONTROL__ === 'function') {
-                                window.__PEACH_MEDIA_CONTROL__('$action');
-                            }
-                        })();
-                        """.trimIndent(),
-                        null
-                    )
+    private val main = Handler(Looper.getMainLooper())
+
+    // View.post queues work until reattachment on a detached tab. The main looper
+    // can still run WebView commands on the pooled tab while another tab is visible.
+    fun mediaControl(tabId: String, action: String, result: ((Boolean) -> Unit)? = null) {
+        val view = pool[tabId]
+        if (view == null) {
+            result?.invoke(false)
+            return
+        }
+        val command = Runnable {
+            if (pool[tabId] === view) {
+                view.evaluateJavascript("window.__PEACH_MEDIA_CONTROL__?.(${org.json.JSONObject.quote(action)})") {
+                    result?.invoke(it == "true")
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } else {
+                result?.invoke(false)
             }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) command.run() else main.post(command)
     }
 
-    fun pauseAllMedia() {
-        dispatchMediaControl("pause")
-    }
+    fun pauseAllMedia() = pool.keys.forEach { mediaControl(it, "pause") }
 
-    fun resumeActiveMedia() {
-        dispatchMediaControl("play")
-    }
-
-    fun skipToNextMedia() {
-        dispatchMediaControl("next")
-    }
-
-    fun skipToPreviousMedia() {
-        dispatchMediaControl("previous")
-    }
-
-    fun duckAllMedia() {
-        pool.values.forEach { webView ->
-            try {
-                webView.post {
-                    webView.evaluateJavascript(
-                        "if (typeof window.__PEACH_DUCK_MEDIA__ === 'function') window.__PEACH_DUCK_MEDIA__(true);",
-                        null
-                    )
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
-
-    fun unduckAllMedia() {
-        pool.values.forEach { webView ->
-            try {
-                webView.post {
-                    webView.evaluateJavascript(
-                        "if (typeof window.__PEACH_DUCK_MEDIA__ === 'function') window.__PEACH_DUCK_MEDIA__(false);",
-                        null
-                    )
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
+    fun resumeActiveMedia(tabId: String) = mediaControl(tabId, "play")
 }
 
 actual fun releaseTabWebView(tabId: String) {

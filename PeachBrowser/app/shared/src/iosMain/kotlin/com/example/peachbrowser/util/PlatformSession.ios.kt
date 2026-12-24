@@ -17,6 +17,7 @@ actual fun clearBrowserSession() {
 }
 
 actual fun stopPlatformMediaService() {
+    com.example.peachbrowser.webview.IosTabWebViewPool.pauseAll()
 }
 
 actual fun exitBrowserApp() {

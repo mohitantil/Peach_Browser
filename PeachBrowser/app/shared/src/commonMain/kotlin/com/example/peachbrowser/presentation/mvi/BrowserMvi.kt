@@ -148,12 +148,13 @@ sealed interface BrowserIntent {
     data class ShredSiteData(val host: String) : BrowserIntent
 
     // Media & Sleep Timer
-    data class SetAudioPlaying(val isPlaying: Boolean) : BrowserIntent
+    data class SetAudioPlaying(val isPlaying: Boolean, val tabId: String? = null) : BrowserIntent
     data class UpdateMediaMetadata(
         val title: String,
         val artist: String,
         val artworkUrl: String,
-        val isPlaying: Boolean
+        val isPlaying: Boolean,
+        val tabId: String? = null
     ) : BrowserIntent
     data class StartSleepTimer(val durationMinutes: Int, val action: SleepTimerAction = SleepTimerAction.PAUSE_PLAYBACK) : BrowserIntent
     object CancelSleepTimer : BrowserIntent
@@ -188,6 +189,7 @@ data class BrowserState(
     val activePageContent: String = "",
     val activePageTitle: String = "",
     val isAudioPlaying: Boolean = false,
+    val mediaTabId: String? = null,
     val mediaMetadata: MediaMetadataState = MediaMetadataState(),
     val sleepTimer: SleepTimerState = SleepTimerState(),
     val sessionDownloads: List<DownloadItem> = emptyList(),

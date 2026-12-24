@@ -168,14 +168,13 @@ object AdBlocker {
         if (host.isBlank()) return false
         val path = (url.path ?: "").lowercase()
 
-        if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+        if (host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+        ) {
             if (path.startsWith("/api/stats/ads") ||
                 path.startsWith("/pagead/") ||
                 path.startsWith("/ptracking") ||
-                path.contains("/ad_break") ||
-                path.contains("get_midroll_info") ||
-                url.getQueryParameter("adformat") != null ||
-                url.getQueryParameter("ad_type") != null
+                path == "/get_midroll_info"
             ) {
                 return true
             }

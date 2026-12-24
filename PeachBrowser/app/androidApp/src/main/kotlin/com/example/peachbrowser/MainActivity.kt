@@ -13,7 +13,6 @@ import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.service.PeachMediaService
 import com.example.peachbrowser.util.AndroidContextHolder
 import com.example.peachbrowser.util.ExternalLinkRouter
-import com.example.peachbrowser.util.MediaDetector
 import com.example.peachbrowser.util.UrlSanitizer
 import com.example.peachbrowser.util.requestPostNotificationsLazilyIfNeeded
 import com.example.peachbrowser.util.revokeOsSensorPermissionsOnKill
@@ -92,7 +91,7 @@ class MainActivity : ComponentActivity() {
                             artist = displayArtist,
                             isPlaying = true
                         )
-                    } else if (wasMediaSessionActive && meta.title.isNotBlank()) {
+                    } else if (wasMediaSessionActive && meta.title.isNotBlank() && PeachMediaService.isServiceRunning) {
                         PeachMediaService.startOrUpdate(
                             context = this@MainActivity,
                             title = meta.title.ifBlank { browserViewModel.state.value.activePageTitle.ifBlank { "Peach Browser" } },
@@ -174,7 +173,6 @@ class MainActivity : ComponentActivity() {
         try {
             val state = browserViewModel.state.value
             val activeUrl = state.currentTab?.url ?: ""
-            val isStreamingSite = MediaDetector.isKnownStreamingSite(activeUrl)
             if (state.isBackgroundPlayEnabled) {
                 if (state.isAudioPlaying) {
                     val fallbackArtist = UrlSanitizer.extractHost(activeUrl)
@@ -189,8 +187,8 @@ class MainActivity : ComponentActivity() {
                         isPlaying = true
                     )
                 }
-                if (state.isAudioPlaying || isStreamingSite) {
-                    state.currentTab?.id?.let { tabId ->
+                if (state.isAudioPlaying) {
+                    state.mediaTabId?.let { tabId ->
                         AndroidTabWebViewPool.get(tabId)?.resumeTimers()
                     }
                 }
