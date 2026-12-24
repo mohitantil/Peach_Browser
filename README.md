@@ -173,11 +173,13 @@ SEARXNG_ENDPOINT="http://localhost:8888/search"
 ---
 
 #### Step 3: Launch SearXNG with Docker
-Start the private SearXNG Docker container on host port **`8888`**:
+Run `./Initialize-Searxng.ps1` from the repository root to create the local
+`settings.yml` with a unique secret. If the container already exists, run
+`docker start searxng`. For a new installation on port **`8888`**, use
 
 ```powershell
-docker run -d -p 8888:8080 `
-  -v "${PWD}\settings.yml:/etc/searxng/settings.yml" `
+docker run -d -p 127.0.0.1:8888:8080 `
+  --mount "type=bind,source=${PWD}\settings.yml,target=/etc/searxng/settings.yml" `
   --name searxng `
   searxng/searxng
 ```

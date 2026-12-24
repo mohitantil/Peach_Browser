@@ -3,6 +3,7 @@
 .env.*
 *.env
 !.env.example
+/settings.yml
 
 # Python virtual environment
 .venv/
