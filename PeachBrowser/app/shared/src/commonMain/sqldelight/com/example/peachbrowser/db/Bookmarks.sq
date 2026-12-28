@@ -10,7 +10,7 @@ INSERT INTO BookmarkEntity(url, title, createdAt)
 VALUES (?, ?, ?);
 
 getAllBookmarks:
-SELECT * FROM BookmarkEntity ORDER BY createdAt DESC;
+SELECT * FROM BookmarkEntity ORDER BY createdAt DESC, id DESC;
 
 getBookmarkByUrl:
 SELECT * FROM BookmarkEntity WHERE url = ? LIMIT 1;

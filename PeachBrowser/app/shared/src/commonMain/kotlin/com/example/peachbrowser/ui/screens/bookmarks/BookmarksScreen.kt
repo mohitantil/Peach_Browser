@@ -1,6 +1,5 @@
 package com.example.peachbrowser.ui.screens.bookmarks
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,8 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -20,6 +20,54 @@ import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BookmarkEntry
 import com.example.peachbrowser.ui.theme.PeachColors
 import com.example.peachbrowser.util.UrlSanitizer
+
+@Composable
+internal fun BookmarkRow(
+    title: String,
+    subtitle: String,
+    onOpen: () -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    Surface(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = PeachColors.Surface,
+        shadowElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(shape = CircleShape, color = PeachColors.AccentSoft, modifier = Modifier.size(38.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("★", Modifier.clearAndSetSemantics {}, fontSize = 16.sp, color = PeachColors.Accent)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title, color = PeachColors.Ink, fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle != title) {
+                    Text(
+                        subtitle, color = PeachColors.Muted, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete) {
+                    Text(
+                        "✕", Modifier.clearAndSetSemantics { contentDescription = "Delete bookmark $title" },
+                        color = PeachColors.Muted, fontSize = 14.sp
+                    )
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,17 +98,23 @@ fun BookmarksScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Text("←", fontSize = 22.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
+                        Text(
+                            "←", Modifier.clearAndSetSemantics { contentDescription = "Back" },
+                            fontSize = 22.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 actions = {
                     IconButton(onClick = {
-                        newTitle = currentTitle
+                        newTitle = if (currentUrl.isBlank()) "" else currentTitle
                         newUrl = currentUrl
                         urlError = null
                         showAddDialog = true
                     }) {
-                        Text("+", fontSize = 24.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
+                        Text(
+                            "+", Modifier.clearAndSetSemantics { contentDescription = "Add bookmark" },
+                            fontSize = 24.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PeachColors.Surface)
@@ -93,59 +147,16 @@ fun BookmarksScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp)
                 ) {
                     items(bookmarks, key = { it.id }) { item ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenUrl(item.url) },
-                            color = PeachColors.Surface,
-                            shadowElevation = 1.dp
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = PeachColors.AccentSoft,
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("★", fontSize = 16.sp, color = PeachColors.Accent)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title.ifBlank { item.url },
-                                        color = PeachColors.Ink,
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = item.url,
-                                        color = PeachColors.Muted,
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(onClick = { onDeleteBookmark(item.id) }) {
-                                    Text("✕", color = PeachColors.Muted, fontSize = 14.sp)
-                                }
-                            }
-                        }
+                        BookmarkRow(
+                            title = item.title.ifBlank { item.url },
+                            subtitle = item.url,
+                            onOpen = { onOpenUrl(item.url) },
+                            onDelete = { onDeleteBookmark(item.id) }
+                        )
                     }
                 }
             }

@@ -24,9 +24,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.peachbrowser.presentation.mvi.BookmarkEntry
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.QuickLink
 import com.example.peachbrowser.presentation.mvi.addressIntent
+import com.example.peachbrowser.ui.screens.bookmarks.BookmarkRow
+import com.example.peachbrowser.ui.theme.PeachColors
+import com.example.peachbrowser.util.UrlSanitizer
 import org.jetbrains.compose.resources.painterResource
 import peachbrowser.app.shared.generated.resources.*
 
@@ -42,6 +46,8 @@ fun LandingPage(
         QuickLink("Wikipedia", "wikipedia.org", "🌐"),
         QuickLink("Reddit", "reddit.com", "💬")
     ),
+    bookmarks: List<BookmarkEntry>,
+    onManageBookmarks: () -> Unit,
     onNavigate: (BrowserIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -50,6 +56,7 @@ fun LandingPage(
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
     var newSiteUrl by remember { mutableStateOf("") }
+    val showSavedSites = !isFocusMode && !isPrivateMode
 
     val pastelColors = remember {
         listOf(
@@ -154,7 +161,7 @@ fun LandingPage(
                             color = Color(0xFF57486F)
                         )
                     }
-                    if (isFocusMode || isPrivateMode) return@Column
+                    if (!showSavedSites) return@Column
 
                     Spacer(modifier = Modifier.height(36.dp))
 
@@ -187,7 +194,7 @@ fun LandingPage(
 
                 }
             }
-            if (!isFocusMode && !isPrivateMode) {
+            if (showSavedSites) {
                 items(quickLinks, key = { it.url }) { link ->
                     val colorIndex = (link.title.hashCode() and 0x7FFFFFFF) % pastelColors.size
                     QuickLinkTile(
@@ -199,6 +206,41 @@ fun LandingPage(
                     )
                 }
 
+                item(key = "bookmarks-header", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(start = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Bookmarks",
+                                modifier = Modifier.weight(1f),
+                                color = PeachColors.Ink,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(onClick = onManageBookmarks) {
+                                Text("Manage", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (bookmarks.isEmpty()) {
+                            Text(
+                                "Open a page and choose “Bookmark Page” from the menu to save it here.",
+                                color = PeachColors.Muted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+                items(
+                    bookmarks,
+                    key = { "bookmark-${it.id}" },
+                    span = { GridItemSpan(maxLineSpan) }
+                ) { bookmark ->
+                    val host = UrlSanitizer.extractRawHost(bookmark.url).ifBlank { bookmark.url }
+                    BookmarkRow(
+                        title = bookmark.title.takeUnless { it.isBlank() || it == bookmark.url } ?: host,
+                        subtitle = host,
+                        onOpen = { onNavigate(BrowserIntent.LoadUrl(bookmark.url)) }
+                    )
+                }
             }
         }
 

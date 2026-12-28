@@ -84,6 +84,11 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
         val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
         val navController = rememberNavController()
+        fun openBookmarks() {
+            browserViewModel.processIntent(BrowserIntent.LoadBookmarks)
+            navController.navigate(BookmarksRoute) { launchSingleTop = true }
+        }
+
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = navBackStackEntry?.destination
         val isSubScreenOpen = currentDestination?.route != null && !currentDestination.route!!.contains("BrowserHomeRoute")
@@ -510,6 +515,8 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                     isFocusMode = browserState.isFocusMode,
                                     isPrivateMode = browserState.isPrivateMode,
                                     quickLinks = browserState.quickLinks,
+                                    bookmarks = browserState.bookmarks,
+                                    onManageBookmarks = ::openBookmarks,
                                     onNavigate = browserViewModel::processIntent
                                 )
                             }
@@ -696,10 +703,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                         browserViewModel.processIntent(BrowserIntent.LoadHistory)
                         navController.navigate(HistoryRoute)
                     },
-                    onNavigateToBookmarks = {
-                        browserViewModel.processIntent(BrowserIntent.LoadBookmarks)
-                        navController.navigate(BookmarksRoute)
-                    },
+                    onNavigateToBookmarks = ::openBookmarks,
                     onNavigateToDownloads = { navController.navigate(DownloadsRoute) },
                     onNavigateToSettings = { navController.navigate(SettingsRoute) },
                     onOpenSleepTimer = { showSleepTimerSheet = true },

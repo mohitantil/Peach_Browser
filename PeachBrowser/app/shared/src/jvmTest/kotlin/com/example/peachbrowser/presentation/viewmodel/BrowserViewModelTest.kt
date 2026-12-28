@@ -127,6 +127,27 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun homeRestoresBookmarksNewestFirstAndReflectsChangesWithoutOpeningTheManager() {
+        val db = PeachDatabase(DriverFactory().createDriver())
+        db.bookmarksQueries.insertBookmark("https://one.example", "One", 20)
+        db.bookmarksQueries.insertBookmark("https://two.example", "Two", 20)
+        db.bookmarksQueries.insertBookmark("https://old.example", "Old", 10)
+
+        val (vm, _) = createViewModel(db)
+        assertEquals(listOf("Two", "One", "Old"), vm.state.value.bookmarks.map { it.title })
+        vm.processIntent(BrowserIntent.SaveBookmark("https://old.example", "Updated"))
+        assertEquals(listOf("Updated", "Two", "One"), vm.state.value.bookmarks.map { it.title })
+
+        val newest = vm.state.value.bookmarks.first()
+        vm.processIntent(BrowserIntent.LoadUrl(newest.url))
+        assertEquals(newest.url, vm.state.value.currentUrl)
+        vm.processIntent(BrowserIntent.GoHome)
+        vm.processIntent(BrowserIntent.DeleteBookmark(newest.id))
+        assertEquals(listOf("Two", "One"), vm.state.value.bookmarks.map { it.title })
+        assertEquals(vm.state.value.bookmarks, createViewModel(db).first.state.value.bookmarks)
+    }
+
+    @Test
     fun testBookmarksDeduplicateRejectUnsafeAndToggle() {
         val (vm, _) = createViewModel()
 

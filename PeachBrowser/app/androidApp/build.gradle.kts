@@ -26,6 +26,7 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.androidx.testRunner)
+    androidTestImplementation(libs.androidx.composeTest)
 }
 
 val releaseKeystoreFile = project.findProperty("PEACH_KEYSTORE_FILE") as? String

@@ -288,7 +288,7 @@ fun SettingsScreen(
             Surface(shape = RoundedCornerShape(16.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
                 SettingsToggleRow(
                     title = "Focus mode",
-                    subtitle = "Hide shortcuts and the floating media button. Active timers stay visible.",
+                    subtitle = "Hide Home shortcuts, bookmarks and the floating media button. Active timers stay visible.",
                     checked = isFocusMode,
                     onCheckedChange = { onIntent(BrowserIntent.ToggleFocusMode(it)) }
                 )

@@ -2,6 +2,7 @@ package com.example.peachbrowser
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.peachbrowser.presentation.mvi.BookmarkEntry
 import com.example.peachbrowser.presentation.mvi.BrowserState
 import com.example.peachbrowser.ui.LandingPage
 import com.example.peachbrowser.ui.MenuOverlay
@@ -13,7 +14,11 @@ import com.example.peachbrowser.ui.theme.PeachTheme
 @Composable
 fun LandingPagePreview() {
     PeachTheme {
-        LandingPage(onNavigate = {})
+        LandingPage(
+            bookmarks = listOf(BookmarkEntry(1, "https://kotlinlang.org/docs/", "Kotlin documentation", 0)),
+            onManageBookmarks = {},
+            onNavigate = {}
+        )
     }
 }
 
