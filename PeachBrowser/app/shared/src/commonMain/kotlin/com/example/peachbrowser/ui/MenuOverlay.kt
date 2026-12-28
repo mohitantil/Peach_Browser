@@ -1,6 +1,8 @@
 package com.example.peachbrowser.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,11 @@ import com.example.peachbrowser.ui.theme.PeachColors
 @Composable
 fun MenuOverlay(
     onDismiss: () -> Unit,
+    onExit: (() -> Unit)? = null,
+    onFind: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    isFocusMode: Boolean = false,
+    onToggleFocusMode: (Boolean) -> Unit = {},
     isPrivacyShieldEnabled: Boolean = true,
     onTogglePrivacyShield: (Boolean) -> Unit = {},
     isPrivateBrowsingEnabled: Boolean = false,
@@ -40,7 +47,7 @@ fun MenuOverlay(
         tonalElevation = 16.dp,
         shadowElevation = 24.dp
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -86,6 +93,14 @@ fun MenuOverlay(
                         toggleState = isPrivateBrowsingEnabled,
                         onToggle = onTogglePrivateBrowsing
                     )
+                    HorizontalDivider(color = PeachColors.Border)
+                    MenuOption(
+                        icon = "◎",
+                        title = "Focus mode",
+                        hasToggle = true,
+                        toggleState = isFocusMode,
+                        onToggle = onToggleFocusMode
+                    )
                 }
             }
 
@@ -98,6 +113,17 @@ fun MenuOverlay(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
+                    if (onFind != null) {
+                        MenuOption("🔎", "Find in page", onClick = {
+                            onDismiss()
+                            onFind()
+                        })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
+                    if (onForward != null) {
+                        MenuOption("→", "Forward", onClick = { onDismiss(); onForward() })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
                     if (canBookmarkCurrentPage) {
                         MenuOption(
                             icon = if (isCurrentPageBookmarked) "★" else "☆",
@@ -140,15 +166,18 @@ fun MenuOverlay(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    MenuOption("📤", "Share", onClick = {
-                        onDismiss()
-                        onShareCurrentPage()
-                    })
-                    HorizontalDivider(color = PeachColors.Border)
+                    if (canBookmarkCurrentPage) {
+                        MenuOption("↗", "Share page", onClick = { onDismiss(); onShareCurrentPage() })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
                     MenuOption("⚙️", "Settings", onClick = {
                         onDismiss()
                         onNavigateToSettings()
                     })
+                    if (onExit != null) {
+                        HorizontalDivider(color = PeachColors.Border)
+                        MenuOption("×", "Clear session and exit", onClick = { onDismiss(); onExit() })
+                    }
                 }
             }
 
@@ -169,7 +198,7 @@ fun MenuOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable { if (hasToggle) onToggle(!toggleState) else onClick() }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

@@ -19,6 +19,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.peachbrowser.presentation.mvi.SiteShieldConfig
 import com.example.peachbrowser.util.UrlSanitizer
+import com.example.peachbrowser.util.SignInJourney
+import com.example.peachbrowser.util.SignInPolicy
 
 internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -27,52 +29,30 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 internal fun safeStartExternalIntent(context: Context, url: String, webView: WebView?): Boolean {
-    val lower = url.trim().lowercase()
-    if (lower.startsWith("file:") || lower.startsWith("content:") || UrlSanitizer.isUnsafeScheme(url)) {
-        return false
-    }
-    val intent = try {
-        Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            component = null
-            selector = null
-            clipData = null
-            removeFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // Never forward flags, extras, a package or a component supplied by a webpage.
+    val uri = Uri.parse(url)
+    val action = when (uri.scheme?.lowercase()) {
+        "tel" -> Intent.ACTION_DIAL
+        "mailto", "sms", "smsto" -> Intent.ACTION_SENDTO
+        "geo", "market" -> Intent.ACTION_VIEW
+        "intent" -> {
+            val fallback = runCatching {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url")
+            }.getOrNull() ?: return false
+            if (!fallback.startsWith("https://", true) || !UrlSanitizer.isWebUrl(fallback)) return false
+            webView?.loadUrl(fallback)
+            return true
         }
-    } catch (_: Exception) {
-        return false
+        else -> return false
     }
-
-    val blockedSchemes = setOf("file", "content", "javascript", "data", "vbscript")
-    val parsedScheme = intent.scheme?.lowercase()
-    val dataScheme = intent.data?.scheme?.lowercase()
-    if (parsedScheme in blockedSchemes || dataScheme in blockedSchemes) {
-        return false
-    }
-
-    try {
-        context.startActivity(intent)
-        return true
+    return try {
+        context.startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
     } catch (_: ActivityNotFoundException) {
-        // Fall through to browser_fallback_url below
-    } catch (_: Exception) {
-        return false
+        false
+    } catch (_: SecurityException) {
+        false
     }
-
-    val fallbackUrl = intent.getStringExtra("browser_fallback_url")
-    if (!fallbackUrl.isNullOrBlank() &&
-        (fallbackUrl.startsWith("http://", ignoreCase = true) || fallbackUrl.startsWith("https://", ignoreCase = true))
-    ) {
-        webView?.loadUrl(fallbackUrl)
-        return true
-    }
-    return false
 }
 
 internal fun buildErrorHtml(description: String, failingUrl: String): String {
@@ -97,6 +77,25 @@ internal fun buildErrorHtml(description: String, failingUrl: String): String {
 }
 
 class PeachNativeWebView(context: Context) : WebView(context) {
+    internal val signInJourney = SignInJourney(android.os.SystemClock::elapsedRealtime)
+    internal var boundController: PeachWebViewController? = null
+    internal var lastLoadedUrl: String? = null
+    internal var awaitingNewHost = false
+    internal val documentScripts = mutableListOf<androidx.webkit.ScriptHandler>()
+    internal var userInteracted = false
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_UP) userInteracted = true
+        return super.onTouchEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_SPACE) {
+            userInteracted = true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     var hasPlayingMedia = false
     @Volatile var isBackgroundPlayActive: Boolean = true
     @Volatile var isShieldEnabled: Boolean = true
@@ -114,13 +113,28 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     var customView: View? = null
     var customViewCallback: WebChromeClient.CustomViewCallback? = null
     var customViewContainer: FrameLayout? = null
+    var downloadDialog: Dialog? = null
     var currentOAuthDialog: Dialog? = null
     var currentOAuthWebView: WebView? = null
     var originalOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     var onFullscreenChanged: ((Boolean) -> Unit)? = null
+    var cancelPendingSensors: (() -> Unit)? = null
     var onPermissionRequestHandler: ((PermissionRequest) -> Unit)? = null
     var onPermissionRequestCanceledHandler: ((PermissionRequest) -> Unit)? = null
-    var onImageLongPressHandler: ((String) -> Unit)? = null
+    var onLongPressTarget: ((String, Boolean) -> Unit)? = null
+    val pageFinder = PageFinder(
+        search = { query, result ->
+            setFindListener { index, count, done ->
+                if (done) result(if (count > 0) index + 1 else 0, count)
+            }
+            findAllAsync(query)
+        },
+        next = { forward -> findNext(forward) },
+        clear = {
+            setFindListener(null)
+            clearMatches()
+        }
+    )
 
     init {
         layoutParams = ViewGroup.LayoutParams(
@@ -134,14 +148,6 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     private fun normalizeHost(raw: String): String = UrlSanitizer.extractHost(raw)
 
     private fun findOverride(host: String): SiteShieldConfig? {
-        val mainHost = normalizeHost(currentMainFrameHost)
-        if (mainHost.isNotBlank()) {
-            siteShieldOverrides.entries
-                .filter { mainHost == it.key || mainHost.endsWith(".${it.key}") }
-                .maxByOrNull { it.key.length }
-                ?.value
-                ?.let { return it }
-        }
         val cleanHost = normalizeHost(host)
         if (cleanHost.isBlank()) return null
         return siteShieldOverrides.entries
@@ -151,10 +157,6 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     fun isSiteException(host: String): Boolean {
-        val mainHost = normalizeHost(currentMainFrameHost)
-        if (mainHost.isNotBlank() && siteExceptions.any { mainHost == it || mainHost.endsWith(".$it") }) {
-            return true
-        }
         val cleanHost = normalizeHost(host)
         if (cleanHost.isBlank()) return false
         return siteExceptions.any { cleanHost == it || cleanHost.endsWith(".$it") }
@@ -173,13 +175,13 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     fun isThirdPartyCookieAllowedForHost(host: String): Boolean {
-        if (isSiteException(host)) return true
+        if (isPrivateMode || host.isBlank()) return false
         val override = findOverride(host)
         if (override != null) {
             return !override.shieldsUp || !override.blockCookies
         }
-        // Default: block third-party tracking cookies while shields or private mode are enabled.
-        return !isShieldEnabled && !isPrivateMode
+        // Neither document classification nor a compatibility exception grants cookie access.
+        return !isShieldEnabled
     }
 
     fun isScriptBlockedForHost(host: String): Boolean {
@@ -245,18 +247,10 @@ class PeachNativeWebView(context: Context) : WebView(context) {
 
     private fun isIntermediateRedirectOrAuth(url: String): Boolean {
         if (url.isBlank()) return false
-        if (UrlSanitizer.isAuthOrOAuthUrl(url)) return true
-        val lower = url.lowercase()
-        val path = try { Uri.parse(url).path?.lowercase() ?: "" } catch (_: Exception) { "" }
-        return path.contains("/oauth") ||
-            path.contains("/callback") ||
-            path.contains("/signin") ||
-            path.contains("/login") ||
-            path.contains("/sso") ||
-            path.contains("/auth") ||
-            lower.contains("out.reddit.com") ||
-            lower.contains("t.co/") ||
-            lower.contains("l.facebook.com")
+        // Registration and password steps are real history entries. Allow Back to edit them.
+        val page = SignInPolicy.classify(url)
+        return page == SignInPolicy.Page.CALLBACK || page == SignInPolicy.Page.VERIFICATION ||
+            UrlSanitizer.extractRawHost(url) in setOf("out.reddit.com", "t.co", "l.facebook.com")
     }
 
     private fun isSamePageOrRedirect(url1: String, url2: String): Boolean {
@@ -270,6 +264,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
 
         val noHash1 = clean1.substringBefore("#")
         val noHash2 = clean2.substringBefore("#")
+        if (noHash1 == noHash2 && SignInPolicy.isSignInRouteChange(url1, url2)) return false
         val query1 = noHash1.substringAfter("?", "")
         val query2 = noHash2.substringAfter("?", "")
         if (query1 != query2) {

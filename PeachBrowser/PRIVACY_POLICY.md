@@ -1,47 +1,47 @@
-# Privacy Policy — Peach Browser
+# Peach Browser privacy policy
 
-**Effective Date:** December 20, 2026  
-**Application:** Peach Browser for Android
+Updated December 28, 2026.
 
-Peach Browser is a minimalist, ad-free web browser designed for local-only privacy protection and isolated browsing sessions.
+## About Peach Browser
 
-## 1. Data Collection & Telemetry
-- **No ads, analytics, or AI features:** Peach Browser does not bundle advertising SDKs, third-party analytics, crash telemetry, or AI assistants.
-- **No accounts required:** Browse without signing in or creating an account.
-- **Direct search:** Search queries are sent directly from your device to the search engine you choose (DuckDuckGo, Brave Search, Startpage, Google, or Bing).
+Peach Browser for Android is developed by mohitantil. No Peach account is required. Peach includes no developer-served ads, advertising SDK, analytics SDK or publisher-operated history service. Peach does not sell browsing data.
 
-## 2. Camera & Microphone Permissions
-- **On demand only:** `CAMERA` and `RECORD_AUDIO` are requested only when a website initiates a call or media capture request and only after both in-app per-site confirmation and the Android OS permission dialog.
-- **In-memory session grants:** Approved sensor permissions are stored strictly in volatile RAM (`SessionPermissionManager`) and are never persisted to disk or database. They are revoked immediately inside the app when you navigate to another page, close the tab, move the app to the background, or exit. Active `MediaStream` tracks are stopped and sensor-holding WebViews are reset so sites cannot retain background access.
-- **Android OS revocation semantics (API 33+ vs. API 30–32):**
-  - **Android 13+ (API 33 and above):** Peach Browser calls `Context.revokeSelfPermissionsOnKill` for granted `CAMERA` and `RECORD_AUDIO` permissions. Android executes OS-level revocation asynchronously when all processes belonging to the app terminate (for example, when swiping the app from Recents, force-stopping, or OS process reclamation), not while the Linux process remains cached in RAM. While the app process stays alive in RAM, in-memory `SessionPermissionManager` revocation and WebView reset ensure the site must ask again on every revisit or new tab.
-  - **Android 11–12 (API 30–32):** Android does not provide `revokeSelfPermissionsOnKill` below API 33. On these OS versions, OS-level runtime grants are controlled via Android system settings (or Android's "Only this time" one-time grant), while Peach Browser's in-memory `SessionPermissionManager` and WebView reset continue to enforce per-site, per-session confirmation inside the browser.
+## Browsing and search
 
-## 3. Fresh-Session Isolation & Clearing
-- When **Clear Session on Exit** is enabled (default) or **Private Mode** is active:
-  - On cold startup, Peach Browser deletes Chromium WebView profile and cache directories before initializing any WebView so every launch begins with a clean state.
-  - On exit, task removal from Recents, or selecting **Clear Browsing Data Now**, Peach Browser clears cookies, WebStorage, form data, HTTP authentication credentials, and WebView caches.
-- Android cloud backups (`android:allowBackup="false"`) and device-to-device data extraction are disabled (`backup_rules.xml`, `data_extraction_rules.xml`), so local bookmarks and history never leave your device.
+Sites and your chosen search provider receive requests including your IP address, browser details, search terms, cookies and information you submit. Their own policies apply. Peach upgrades HTTP links to HTTPS. Some sites may be unavailable. Android System WebView and its Safe Browsing provider may perform security checks.
 
-## 4. Shields & Local Filtering
-- Ad/tracker blocking, third-party cookie blocking, mixed-content blocking, tracking query-parameter stripping (`utm_*`, `fbclid`, `gclid`, `si`, etc.), and per-session Canvas/AudioBuffer fingerprint noise execute strictly on your device.
-- You can toggle Privacy Shield globally or per site, or add Compatibility Mode exceptions for login, signup, and verification flows.
+## Privacy Shield
 
-## 5. Background Media Playback
-- When playing audio or video with the screen off or the app minimized, a foreground service (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`) keeps playback active and displays standard OS media controls. It stops when playback ends or the sleep timer expires.
-- `POST_NOTIFICATIONS` is requested only when needed for media playback, downloads, or active sensor indicators.
+Peach filters known ads and trackers on your device. Sign-in redirects use the browser’s normal first-party cookies. Sign-in detection and compatibility exceptions cannot enable third-party cookies. Your shield settings control them. Private mode always blocks third-party cookies. Private browsing does not hide your activity from sites or your network.
 
-## 6. Permissions Summary
+## Exam portal lookalikes
 
-| Permission | Purpose | Persistence |
-|---|---|---|
-| `INTERNET` | Load websites you open. | None |
-| `CAMERA` | Video calls on approved origins. | RAM only in-app; OS `revokeSelfPermissionsOnKill` on API 33+ process kill |
-| `RECORD_AUDIO` | Voice calls on approved origins. | RAM only in-app; OS `revokeSelfPermissionsOnKill` on API 33+ process kill |
-| `MODIFY_AUDIO_SETTINGS` | Audio routing during active WebRTC calls. | Session only |
-| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Background media playback and controls. | Stops when playback stops |
-| `WAKE_LOCK` | Keep audio playing while screen is off. | Released when playback stops |
-| `POST_NOTIFICATIONS` | Media controls, downloads, and active sensor notice. | OS standard |
+Peach compares addresses with selected Indian exam portals on your device. By default, if a lookalike address also resembles a sign-in or registration page, Peach asks DuckDuckGo about the exam authority. DuckDuckGo receives a fixed agency name and your IP address. Peach sends no visited address, cookies or form data with this check. A match cannot prove a site is safe. Private tabs skip the lookup. You can turn it off in Settings.
 
-## 7. Source & Contact
-- **Source Repository:** https://github.com/mohitantil/Peach_Browser
+## Clear Session on Exit
+
+This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of cookies, site storage, cache, form data and saved HTTP credentials. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled.
+
+## Private browsing
+
+Changing modes closes tabs, stops playback and clears site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device.
+
+## Saved records and deletion
+
+With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences.
+
+## Downloads and sharing
+
+Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled.
+
+## Camera and microphone
+
+Secure sites need your approval and Android permission. Approved sites can transmit captured audio or video. SessionPermissionManager holds site grants in memory and clears them on navigation, tab closure or leaving the foreground. On Android 13 and later (API 33+), Peach uses revokeSelfPermissionsOnKill to request revocation when its process ends. Android can retain permissions until then. You can revoke access in Android Settings.
+
+## Playback and notifications
+
+Background playback uses a foreground service and may keep the CPU awake. Media controls can show the title and artist outside private mode. Android can show notices for playback, downloads and sensor access. Stop playback in the controls or turn off background playback in Settings.
+
+## Privacy questions
+
+Use the Peach Browser project at github.com/mohitantil/Peach_Browser for general questions. Do not post private links, passwords or browsing history publicly.

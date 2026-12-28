@@ -61,6 +61,15 @@ class AndroidPlayStoreComplianceJUnit5Test {
             ?: error("Could not locate PeachBrowser repo root from ${System.getProperty("user.dir")}")
     }
 
+    @Test
+    fun grantedDocumentUsesProviderOnlyForMissingMimeType() {
+        assertEquals("text/plain", previewMimeType(null) { "text/plain; charset=utf-8" })
+        assertEquals("text/html", previewMimeType("") { "application/xhtml+xml" })
+        assertEquals(null, previewMimeType(null) { "application/octet-stream" })
+        assertEquals(null, previewMimeType("application/zip") { error("Explicit type must win") })
+        assertEquals("text/html", previewMimeType("text/html") { error("Unnecessary provider call") })
+    }
+
     @Nested
     @DisplayName("AdBlocker Per-Site & ServiceWorker Override Resolution")
     inner class AdBlockerOverrideTests {
@@ -71,7 +80,6 @@ class AndroidPlayStoreComplianceJUnit5Test {
             AdBlocker.globalShieldEnabled = true
             AdBlocker.globalSiteExceptions = emptySet()
             AdBlocker.globalSiteShieldOverrides = emptyMap()
-            AdBlocker.currentMainFrameHost = ""
             AdBlocker.onBlockedCountChanged = null
             AdBlocker.resetAllCounts()
         }
@@ -111,20 +119,20 @@ class AndroidPlayStoreComplianceJUnit5Test {
         }
 
         @Test
-        fun serviceWorkerBlankHostFallsBackToCurrentMainFrameHostAndExceptionsAlwaysWin() {
+        fun serviceWorkerCannotBorrowAnUnrelatedTabsException() {
             AdBlocker.globalShieldEnabled = false
-            AdBlocker.currentMainFrameHost = "https://strict.example/app"
+            assertFalse(AdBlocker.isShieldActiveForHost(""))
             AdBlocker.globalSiteShieldOverrides = mapOf(
                 "strict.example" to SiteShieldConfig(shieldsUp = true, blockTrackersAndAds = true)
             )
 
-            // ServiceWorker fallback host resolution when request host is blank
+            // Unattributed worker requests must respect active protection.
             assertTrue(AdBlocker.isShieldActiveForHost(""))
 
             // Site exception overrides even an explicit shieldsUp override
             AdBlocker.globalSiteExceptions = setOf("strict.example")
             assertFalse(AdBlocker.isShieldActiveForHost("strict.example"))
-            assertFalse(AdBlocker.isShieldActiveForHost(""))
+            assertTrue(AdBlocker.isShieldActiveForHost(""))
         }
 
         @ParameterizedTest
@@ -132,6 +140,9 @@ class AndroidPlayStoreComplianceJUnit5Test {
             "doubleclick.net, true",
             "pagead2.googlesyndication.com, true",
             "sub.doubleclick.net, true",
+            "Sub.DoubleClick.NET., true",
+            "notdoubleclick.net, false",
+            "doubleclick.net.example.org, false",
             "gstatic.com, false",
             "accounts.google.com, false",
             "example.com, false"
@@ -194,7 +205,7 @@ class AndroidPlayStoreComplianceJUnit5Test {
             webView.isFarblingEnabled = false
             assertFalse(webView.isFarblingActiveForHost("site.example"))
 
-            // Site exception disables farbling, shield, script blocking, and allows 3P cookies
+            // A compatibility exception does not imply third-party cookie permission.
             webView.isFarblingEnabled = true
             webView.siteShieldOverrides = mapOf(
                 "strict.example" to SiteShieldConfig(
@@ -217,8 +228,24 @@ class AndroidPlayStoreComplianceJUnit5Test {
             assertFalse(webView.isFarblingActiveForHost("login.sso.example"))
             assertFalse(webView.isShieldActiveForHost("login.sso.example"))
             assertFalse(webView.isScriptBlockedForHost("sub.strict.example"))
-            assertTrue(webView.isThirdPartyCookieAllowedForHost("login.sso.example"))
+            assertFalse(webView.isThirdPartyCookieAllowedForHost("login.sso.example"))
+            assertFalse(webView.isThirdPartyCookieAllowedForHost("strict.example"))
             assertTrue(webView.privacyHeadersForHost("login.sso.example").isEmpty())
+        }
+
+        @Test
+        fun previousHostDoesNotGrantTheNextPageItsCookieOrTrackerException(@TempDir tempDir: Path) {
+            val view = PeachNativeWebView(createTempBackedContext(tempDir.toFile()))
+            view.currentMainFrameHost = "trusted.example"
+            view.siteExceptions = setOf("trusted.example")
+            view.siteShieldOverrides = mapOf("trusted.example" to SiteShieldConfig(blockCookies = false))
+            assertTrue(view.isThirdPartyCookieAllowedForHost("trusted.example"))
+            for (host in listOf("trusted.example.invalid", "accounts.google.com", "ssc.gov.in", "rrbapply.gov.in", "nta.ac.in")) {
+                assertFalse(view.isThirdPartyCookieAllowedForHost(host))
+                assertTrue(view.isShieldActiveForHost(host))
+            }
+            view.isPrivateMode = true
+            assertFalse(view.isThirdPartyCookieAllowedForHost("trusted.example"))
         }
 
         @Test
@@ -238,6 +265,8 @@ class AndroidPlayStoreComplianceJUnit5Test {
 
             // Global shield OFF in private mode -> 3P cookies still blocked
             webView.isPrivateMode = true
+            webView.siteExceptions = setOf("login.example")
+            assertFalse(webView.isThirdPartyCookieAllowedForHost("login.example"))
             assertFalse(webView.isThirdPartyCookieAllowedForHost("news.example"))
         }
     }
@@ -338,6 +367,9 @@ class AndroidPlayStoreComplianceJUnit5Test {
             assertTrue(privacyPolicy.contains("revokeSelfPermissionsOnKill"))
             assertTrue(privacyPolicy.contains("API 33"))
             assertTrue(privacyPolicy.contains("SessionPermissionManager"))
+            val settings = File(repoRoot, "app/shared/src/commonMain/kotlin/com/example/peachbrowser/ui/screens/settings/SettingsScreen.kt").readText()
+            privacyPolicy.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("Updated ") }
+                .forEach { assertTrue(settings.contains(it), "Missing disclosure in Settings: $it") }
 
             val androidMainDir = File(repoRoot, "app/androidApp/src/main/kotlin")
             val androidKtFiles = androidMainDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()

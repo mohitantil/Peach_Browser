@@ -23,7 +23,6 @@ import platform.WebKit.WKUserScript
 import platform.WebKit.WKUserScriptInjectionTime
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
-import platform.WebKit.WKWebsiteDataStore
 
 private val iosSessionEntropySalt = kotlin.random.Random.nextInt(10000, 999999)
 
@@ -59,7 +58,7 @@ private fun WKUserContentController.installScripts(state: BrowserState) {
     removeAllUserScripts()
     for (script in listOf(settings) + playbackScripts) {
         addUserScript(WKUserScript(
-            source = script,
+            source = protectedDocumentScript(script),
             injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
             forMainFrameOnly = false
         ))
@@ -87,8 +86,8 @@ actual fun PeachWebView(
             val userContentController = WKUserContentController()
             userContentController.addScriptMessageHandler(MediaMessageHandler(tabId, browserViewModel), "peachMedia")
 
-            // Session-persistent store for active OAuth/Turnstile compatibility, shredded on app exit
-            config.websiteDataStore = WKWebsiteDataStore.defaultDataStore()
+            // Share login state across tabs without writing session credentials to disk.
+            config.websiteDataStore = IosTabWebViewPool.sessionStore
 
             userContentController.installScripts(browserState)
             config.userContentController = userContentController

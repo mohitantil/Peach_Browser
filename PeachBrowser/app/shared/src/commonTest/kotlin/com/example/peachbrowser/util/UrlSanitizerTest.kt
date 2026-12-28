@@ -8,6 +8,20 @@ import kotlin.test.assertTrue
 class UrlSanitizerTest {
 
     @Test
+    fun httpUpgradesApplyTheSameFiltersAndPreserveSignInParameters() {
+        val link = "example.org/article?utm_source=ad&fbclid=123&q=x%2By#read"
+        for (scheme in listOf("http", "https")) {
+            assertEquals("https://example.org/article?q=x%2By#read",
+                UrlSanitizer.navigationTarget("$scheme://$link", true, true))
+        }
+        assertEquals("https://$link", UrlSanitizer.navigationTarget("http://$link", false, false))
+        assertEquals("https://example.org/article?q=x%2By#read",
+            UrlSanitizer.navigationTarget("http://google.com/amp/s/$link", true, true))
+        val callback = "example.org/callback?code=c&state=a%2Bb&si=opaque"
+        assertEquals("https://$callback", UrlSanitizer.navigationTarget("http://$callback", true, true))
+    }
+
+    @Test
     fun testDedicatedIdpMatching() {
         assertTrue(UrlSanitizer.isAuthOrOAuthUrl("https://accounts.google.com/o/oauth2/v2/auth?prompt=select_account"))
         assertTrue(UrlSanitizer.isAuthOrOAuthUrl("https://appleid.apple.com/auth/authorize"))
@@ -166,10 +180,10 @@ class UrlSanitizerTest {
         assertTrue(UrlSanitizer.isUnsafeScheme("data:text/html,<script>alert(1)</script>"))
         assertTrue(UrlSanitizer.isUnsafeScheme("vbscript:msgbox(1)"))
         assertFalse(UrlSanitizer.isUnsafeScheme("https://example.com"))
-        assertFalse(UrlSanitizer.isUnsafeScheme("file:///sdcard/doc.html"))
-        assertFalse(UrlSanitizer.isUnsafeScheme("content://media/external/file/1"))
-        assertTrue(UrlSanitizer.hasExplicitSafeScheme("FILE:///sdcard/readme"))
-        assertTrue(UrlSanitizer.hasExplicitSafeScheme("Content://media/external/file/42"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("file:///sdcard/doc.html"))
+        assertTrue(UrlSanitizer.isUnsafeScheme("content://media/external/file/1"))
+        assertFalse(UrlSanitizer.hasExplicitSafeScheme("FILE:///sdcard/readme"))
+        assertFalse(UrlSanitizer.hasExplicitSafeScheme("Content://media/external/file/42"))
         assertTrue(UrlSanitizer.hasExplicitSafeScheme("ABOUT:blank"))
         assertTrue(UrlSanitizer.hasExplicitSafeScheme("http://localhost:3000"))
         assertFalse(UrlSanitizer.hasExplicitSafeScheme("example.com"))

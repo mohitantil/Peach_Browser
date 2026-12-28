@@ -54,6 +54,7 @@ fun clearWebViewFilesPreInit(context: Context) {
 }
 
 actual fun clearBrowserSession() {
+    duckDuckGoLookup.clearSession()
     try {
         com.example.peachbrowser.webview.AdBlocker.resetAllCounts()
         val ctx = AndroidContextHolder.context
@@ -135,8 +136,6 @@ actual fun stopPlatformMediaService() {
 actual fun exitBrowserApp() {
     try {
         stopPlatformMediaService()
-        com.example.peachbrowser.webview.clearAllTabWebViews()
-        clearBrowserSession()
         val activity = AndroidContextHolder.currentActivity?.get()
             ?: AndroidContextHolder.context?.findActivity()
         if (activity != null && !activity.isFinishing && !activity.isDestroyed) {

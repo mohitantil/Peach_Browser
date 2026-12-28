@@ -9,6 +9,7 @@ import com.example.peachbrowser.presentation.mvi.BookmarkEntry
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.BrowserState
 import com.example.peachbrowser.presentation.mvi.DEFAULT_SITE_EXCEPTIONS
+import com.example.peachbrowser.presentation.mvi.LEGACY_SITE_EXCEPTIONS
 import com.example.peachbrowser.presentation.mvi.DownloadItem
 import com.example.peachbrowser.presentation.mvi.HistoryEntry
 import com.example.peachbrowser.presentation.mvi.MediaMetadataState
@@ -20,6 +21,7 @@ import com.example.peachbrowser.presentation.mvi.THIRTY_DAYS_MILLIS
 import com.example.peachbrowser.util.ExternalLinkRouter
 import com.example.peachbrowser.util.SearchEngine
 import com.example.peachbrowser.util.UrlSanitizer
+import com.example.peachbrowser.util.SignInPolicy
 import com.example.peachbrowser.util.clearBrowserSession
 import com.example.peachbrowser.util.deleteDownloadedFileFromStorage
 import com.example.peachbrowser.util.exitBrowserApp
@@ -54,17 +56,24 @@ class BrowserViewModel(
     private val _state = MutableStateFlow(BrowserState())
     val state: StateFlow<BrowserState> = _state.asStateFlow()
 
+    // Preserve the order of saves and clears even when the backing dispatcher has many threads.
+    private val writes = kotlinx.coroutines.channels.Channel<() -> Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private var sleepTimerJob: Job? = null
-    private var downloadsSyncJob: Job? = null
     private var tabIdCounter: Long = 1L
     var onPausePlaybackAction: (() -> Unit)? = null
 
     init {
         ExternalLinkRouter.activeViewModel = this
+        scope.launch(dbDispatcher) {
+            for (write in writes) write()
+        }
         loadPersistedSettings()
         refreshBookmarks()
         refreshHistory()
-        startRealTimeDownloadsSync()
+    }
+
+    private fun enqueueDatabaseOperation(operation: () -> Unit) {
+        writes.trySend(operation)
     }
 
     private fun nextTabId(): String {
@@ -82,7 +91,22 @@ class BrowserViewModel(
         if (trimmed.isBlank() || UrlSanitizer.isUnsafeScheme(trimmed)) {
             return null
         }
-        return if (UrlSanitizer.hasExplicitSafeScheme(trimmed)) trimmed else "https://$trimmed"
+        if (trimmed == "about:blank") return trimmed
+        val url = if (UrlSanitizer.hasExplicitSafeScheme(trimmed)) trimmed else "https://$trimmed"
+        return url.takeIf(UrlSanitizer::isWebUrl)
+    }
+
+    private fun navigationUrl(raw: String): String? {
+        val url = normalizeSafeUrl(raw) ?: return null
+        if (url == "about:blank") return url
+        val state = _state.value
+        val host = normalizeDomain(url)
+        val exception = state.siteExceptions.any { host == it || host.endsWith(".$it") }
+        val override = state.siteShieldOverrides.entries
+            .filter { host == it.key || host.endsWith(".${it.key}") }
+            .maxByOrNull { it.key.length }?.value
+        val filter = !exception && (override?.shieldsUp ?: state.isAdBlockEnabled)
+        return UrlSanitizer.navigationTarget(url, filter && state.isDeAmpEnabled, filter && state.isTrackingProtectionEnabled)
     }
 
     private fun pruneOlderThan30Days(items: List<DownloadItem>, nowMillis: Long = currentTimeMillis()): List<DownloadItem> {
@@ -93,6 +117,7 @@ class BrowserViewModel(
     private fun loadPersistedSettings() {
         try {
             val settingsList = database?.settingsQueries?.getAllSettings()?.executeAsList() ?: emptyList()
+            var focusMode = false
             var bgPlay = _state.value.isBackgroundPlayEnabled
             var adBlock = _state.value.isAdBlockEnabled
             var privateMode = _state.value.isPrivateMode
@@ -108,6 +133,7 @@ class BrowserViewModel(
 
             for (setting in settingsList) {
                 when (setting.key) {
+                    "focus_mode" -> focusMode = setting.setting_value == "true"
                     "background_play_enabled" -> bgPlay = setting.setting_value.toBooleanStrictOrNull() ?: bgPlay
                     "ad_block_enabled" -> adBlock = setting.setting_value.toBooleanStrictOrNull() ?: adBlock
                     "private_mode" -> privateMode = setting.setting_value.toBooleanStrictOrNull() ?: privateMode
@@ -116,12 +142,17 @@ class BrowserViewModel(
                     "farbling_enabled" -> farbling = setting.setting_value.toBooleanStrictOrNull() ?: farbling
                     "deamp_enabled" -> deAmp = setting.setting_value.toBooleanStrictOrNull() ?: deAmp
                     "search_engine" -> searchEngine = setting.setting_value
-                    "site_exceptions" -> {
+                    "site_exceptions", "site_exceptions_v2" -> {
+                        // Older saves mixed the built-in exemptions with user additions.
+                        // Prefer the new list even when the user intentionally emptied it.
+                        val legacy = setting.key == "site_exceptions"
+                        if (legacy && settingsList.any { it.key == "site_exceptions_v2" }) continue
                         siteExceptions = setting.setting_value
                             .split(",")
                             .map { normalizeDomain(it) }
-                            .filter { it.isNotBlank() }
+                            .filter { it.isNotBlank() && (!legacy || it !in LEGACY_SITE_EXCEPTIONS) }
                             .toSet()
+                        if (legacy) persistSetting("site_exceptions_v2", siteExceptions.joinToString(","))
                     }
                     "site_shield_overrides" -> {
                         try {
@@ -136,24 +167,28 @@ class BrowserViewModel(
                     }
                     "quick_links" -> {
                         try {
-                            quickLinks = Json.decodeFromString(setting.setting_value)
+                            quickLinks = Json.decodeFromString<List<QuickLink>>(setting.setting_value).distinctBy { it.url }
                         } catch (_: Exception) {}
                     }
                     "all_time_downloads" -> {
                         try {
                             val decoded = Json.decodeFromString<List<DownloadItem>>(setting.setting_value)
                             allTimeDownloads = pruneOlderThan30Days(decoded)
+                            if (allTimeDownloads.size != decoded.size) persistAllTimeDownloads(allTimeDownloads)
                         } catch (_: Exception) {}
                     }
                 }
             }
 
             _state.value = _state.value.copy(
+                isFocusMode = focusMode,
                 isBackgroundPlayEnabled = bgPlay,
                 isAdBlockEnabled = adBlock,
                 isPrivateMode = privateMode,
                 isClearSessionOnExitEnabled = clearSession,
                 isTrackingProtectionEnabled = trackingProtection,
+                isPortalLookupEnabled = settingsList.firstOrNull { it.key == "portal_lookup" }
+                    ?.setting_value?.toBooleanStrictOrNull() ?: true,
                 isFarblingEnabled = farbling,
                 isDeAmpEnabled = deAmp,
                 searchEngine = searchEngine,
@@ -175,7 +210,7 @@ class BrowserViewModel(
 
     private fun refreshBookmarks() {
         val db = database ?: return
-        scope.launch(dbDispatcher) {
+        enqueueDatabaseOperation {
             try {
                 val list = db.bookmarksQueries.getAllBookmarks().executeAsList().map {
                     BookmarkEntry(id = it.id, url = it.url, title = it.title, createdAt = it.createdAt)
@@ -187,36 +222,32 @@ class BrowserViewModel(
         }
     }
 
+    // SQLite assigns positive IDs. Temporary visits never enter the database.
+    private var nextVisitId = -1L
+
+    private fun publishSavedHistory(saved: List<HistoryEntry>) {
+        _state.update { state ->
+            val visits = state.history.filter { it.id < 0 }
+            val history = (visits + saved).sortedByDescending { it.visitedAt }.distinctBy { it.url }
+            state.copy(history = history.take(500))
+        }
+    }
+
     private fun refreshHistory() {
         val db = database ?: return
-        scope.launch(dbDispatcher) {
+        enqueueDatabaseOperation {
             try {
                 val list = db.historyQueries.getAllHistory().executeAsList().map {
                     HistoryEntry(id = it.id, url = it.url, title = it.title, visitedAt = it.visitedAt)
                 }
-                _state.update { it.copy(history = list) }
+                publishSavedHistory(list)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
     }
 
-    private fun startRealTimeDownloadsSync() {
-        downloadsSyncJob?.cancel()
-        downloadsSyncJob = scope.launch {
-            while (true) {
-                val hasActiveDownloads = _state.value.sessionDownloads.any { !it.isCompleted && !it.isFailed } ||
-                        _state.value.downloads.any { !it.isCompleted && !it.isFailed }
-                if (hasActiveDownloads) {
-                    performDownloadsStorageSync()
-                    delay(1000L)
-                } else {
-                    delay(5000L)
-                }
-            }
-        }
-    }
-
+    // The platform owns active transfers. Refresh only on startup and while Downloads is visible.
     private suspend fun performDownloadsStorageSync() {
         val currentSession = _state.value.sessionDownloads
         val currentAllTime = _state.value.downloads
@@ -226,12 +257,16 @@ class BrowserViewModel(
         val (syncedSession, syncedAllTime) = withContext(dbDispatcher) {
             val prunedSession = pruneOlderThan30Days(currentSession, now)
             val prunedAll = pruneOlderThan30Days(currentAllTime, now)
+            val byId = syncDownloadsWithStorage((prunedSession + prunedAll).distinctBy { it.id })
+                .associateBy { it.id }
             Pair(
-                syncDownloadsWithStorage(prunedSession),
-                syncDownloadsWithStorage(prunedAll)
+                prunedSession.mapNotNull { byId[it.id] },
+                prunedAll.mapNotNull { byId[it.id] }
             )
         }
 
+        // A different session may have replaced this snapshot while storage was queried.
+        if (_state.value.sessionDownloads !== currentSession || _state.value.downloads !== currentAllTime) return
         if (syncedSession != currentSession || syncedAllTime != currentAllTime) {
             _state.update {
                 it.copy(
@@ -254,6 +289,8 @@ class BrowserViewModel(
     }
 
     fun resetToCleanSession() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
         val now = currentTimeMillis()
         val defaultTab = Tab(
             id = nextTabId(),
@@ -271,16 +308,20 @@ class BrowserViewModel(
             tabBackStack = listOf(defaultTab.id),
             activePageTitle = "New Tab",
             activePageContent = "",
-            isAudioPlaying = false,
             mediaTabId = null,
+            isAudioPlaying = false,
             mediaMetadata = MediaMetadataState(),
             blockedCountsByHost = emptyMap(),
-            sessionDownloads = emptyList()
+            sleepTimer = SleepTimerState(),
+            sessionDownloads = emptyList(),
+            downloadRemovalFailed = false,
+            history = _state.value.history.filter { it.id > 0 }
         )
+        refreshHistory()
     }
 
     private fun persistSetting(key: String, value: String) {
-        scope.launch(dbDispatcher) {
+        enqueueDatabaseOperation {
             try {
                 database?.settingsQueries?.setSetting(key, value)
             } catch (e: Exception) {
@@ -292,39 +333,13 @@ class BrowserViewModel(
     fun processIntent(intent: BrowserIntent) {
         when (intent) {
             is BrowserIntent.LoadUrl -> {
-                var url = intent.url.trim()
-                if (url.isNotBlank()) {
-                    if (UrlSanitizer.isUnsafeScheme(url)) return
-                    val lower = url.lowercase()
-                    val isLocalOrScheme = lower.startsWith("file://") ||
-                            lower.startsWith("content://") ||
-                            lower.startsWith("about:")
-
-                    if (!UrlSanitizer.hasExplicitSafeScheme(url)) {
-                        url = "https://$url"
-                    }
-                    if (!isLocalOrScheme) {
-                        val host = normalizeDomain(url)
-                        val isException = _state.value.siteExceptions.any { host == it || host.endsWith(".$it") }
-                        val siteOverride = _state.value.siteShieldOverrides.entries
-                            .filter { host == it.key || host.endsWith(".${it.key}") }
-                            .maxByOrNull { it.key.length }
-                            ?.value
-                        val shieldsUpForSite = !isException && (siteOverride?.shieldsUp ?: _state.value.isAdBlockEnabled)
-                        if (_state.value.isDeAmpEnabled && shieldsUpForSite) {
-                            url = UrlSanitizer.deAmp(url)
-                        }
-                        if (_state.value.isTrackingProtectionEnabled && shieldsUpForSite) {
-                            url = UrlSanitizer.stripTrackingParams(url)
-                        }
-                    }
-                    updateCurrentTab { tab ->
-                        tab.copy(
-                            url = url,
-                            initialUrl = if (tab.url.isBlank()) url else tab.initialUrl,
-                            lastAccessedAt = currentTimeMillis()
-                        )
-                    }
+                val url = navigationUrl(intent.url) ?: return
+                updateCurrentTab { tab ->
+                    tab.copy(
+                        url = url,
+                        initialUrl = if (tab.url.isBlank()) url else tab.initialUrl,
+                        lastAccessedAt = currentTimeMillis()
+                    )
                 }
             }
             is BrowserIntent.SearchQuery -> {
@@ -355,10 +370,19 @@ class BrowserViewModel(
                 updateCurrentTab { tab ->
                     tab.copy(url = url, title = title, lastAccessedAt = currentTimeMillis())
                 }
-                if (!_state.value.isPrivateMode && url.isNotBlank() && !url.startsWith("about:")) {
+                if (!intent.isSignInContinuation && !_state.value.isPrivateMode && UrlSanitizer.isWebUrl(url) &&
+                    SignInPolicy.classify(url) == SignInPolicy.Page.ORDINARY
+                ) {
+                    if (_state.value.isClearSessionOnExitEnabled) {
+                        val visit = HistoryEntry(nextVisitId--, url, title, currentTimeMillis())
+                        _state.update { state ->
+                            state.copy(history = (listOf(visit) + state.history.filterNot { it.url == url }).take(500))
+                        }
+                        return
+                    }
                     val db = database
                     if (db != null) {
-                        scope.launch(dbDispatcher) {
+                        enqueueDatabaseOperation {
                             try {
                                 db.historyQueries.deleteHistoryByUrl(url)
                                 db.historyQueries.insertHistory(
@@ -370,7 +394,7 @@ class BrowserViewModel(
                                 val list = db.historyQueries.getAllHistory().executeAsList().map {
                                     HistoryEntry(id = it.id, url = it.url, title = it.title, visitedAt = it.visitedAt)
                                 }
-                                _state.update { it.copy(history = list) }
+                                publishSavedHistory(list)
                             } catch (e: Exception) {
                                 e.printStackTrace()
                             }
@@ -421,15 +445,7 @@ class BrowserViewModel(
             }
             is BrowserIntent.AddTab -> {
                 val rawUrl = intent.url.trim()
-                val safeInitialUrl = if (rawUrl.isBlank()) {
-                    ""
-                } else if (UrlSanitizer.isUnsafeScheme(rawUrl)) {
-                    return
-                } else if (UrlSanitizer.hasExplicitSafeScheme(rawUrl)) {
-                    rawUrl
-                } else {
-                    "https://$rawUrl"
-                }
+                val safeInitialUrl = if (rawUrl.isBlank()) "" else navigationUrl(rawUrl) ?: return
                 val now = currentTimeMillis()
                 val newId = nextTabId()
                 val initialTitle = if (safeInitialUrl.isNotBlank()) safeInitialUrl else "New Tab"
@@ -524,11 +540,15 @@ class BrowserViewModel(
                         activeTabId = defaultTab.id,
                         tabBackStack = listOf(defaultTab.id),
                         activePageTitle = "New Tab",
-                        isAudioPlaying = false,
                         mediaTabId = null,
+                        isAudioPlaying = false,
                         mediaMetadata = MediaMetadataState()
                     )
                 }
+            }
+            is BrowserIntent.ToggleFocusMode -> {
+                _state.update { it.copy(isFocusMode = intent.enabled) }
+                persistSetting("focus_mode", intent.enabled.toString())
             }
             is BrowserIntent.ToggleBackgroundPlay -> {
                 if (_state.value.isBackgroundPlayEnabled != intent.enabled) {
@@ -553,10 +573,9 @@ class BrowserViewModel(
             }
             is BrowserIntent.TogglePrivateMode -> {
                 if (_state.value.isPrivateMode != intent.enabled) {
-                    _state.value = _state.value.copy(
-                        isPrivateMode = intent.enabled,
-                        shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
-                    )
+                    stopPlatformMediaService()
+                    resetToCleanSession()
+                    _state.update { it.copy(isPrivateMode = intent.enabled) }
                     persistSetting("private_mode", intent.enabled.toString())
                 }
             }
@@ -565,6 +584,10 @@ class BrowserViewModel(
                     _state.value = _state.value.copy(isClearSessionOnExitEnabled = intent.enabled)
                     persistSetting("clear_session_on_exit", intent.enabled.toString())
                 }
+            }
+            is BrowserIntent.TogglePortalLookup -> {
+                _state.update { it.copy(isPortalLookupEnabled = intent.enabled) }
+                persistSetting("portal_lookup", intent.enabled.toString())
             }
             is BrowserIntent.ToggleTrackingProtection -> {
                 if (_state.value.isTrackingProtectionEnabled != intent.enabled) {
@@ -662,7 +685,7 @@ class BrowserViewModel(
                         siteExceptions = updated,
                         shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
                     )
-                    persistSetting("site_exceptions", updated.joinToString(","))
+                    persistSetting("site_exceptions_v2", updated.joinToString(","))
                 }
             }
             is BrowserIntent.RemoveSiteException -> {
@@ -673,7 +696,7 @@ class BrowserViewModel(
                         siteExceptions = updated,
                         shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
                     )
-                    persistSetting("site_exceptions", updated.joinToString(","))
+                    persistSetting("site_exceptions_v2", updated.joinToString(","))
                 }
             }
             is BrowserIntent.EnableSiteShields -> {
@@ -734,7 +757,7 @@ class BrowserViewModel(
                             shouldReloadTrigger = currentState.shouldReloadTrigger + 1
                         )
                         if (exceptionsChanged) {
-                            persistSetting("site_exceptions", updatedExceptions.joinToString(","))
+                            persistSetting("site_exceptions_v2", updatedExceptions.joinToString(","))
                         }
                         if (overridesChanged) {
                             try {
@@ -749,7 +772,7 @@ class BrowserViewModel(
                     siteExceptions = DEFAULT_SITE_EXCEPTIONS,
                     shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
                 )
-                persistSetting("site_exceptions", DEFAULT_SITE_EXCEPTIONS.joinToString(","))
+                persistSetting("site_exceptions_v2", DEFAULT_SITE_EXCEPTIONS.joinToString(","))
             }
             is BrowserIntent.ShredSiteData -> {
                 shredSiteData(intent.host)
@@ -769,13 +792,16 @@ class BrowserViewModel(
                 _state.update {
                     it.copy(
                         siteShieldOverrides = emptyMap(),
+                        downloads = emptyList(),
                         history = emptyList()
                     )
                 }
                 persistSetting("site_shield_overrides", "{}")
-                scope.launch(dbDispatcher) {
+                persistAllTimeDownloads(emptyList())
+                enqueueDatabaseOperation {
                     try {
                         database?.historyQueries?.clearAllHistory()
+                        publishSavedHistory(emptyList())
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
@@ -802,7 +828,7 @@ class BrowserViewModel(
                 val safeUrl = normalizeSafeUrl(intent.url) ?: return
                 val safeTitle = intent.title.trim().ifBlank { safeUrl }
                 val db = database ?: return
-                scope.launch(dbDispatcher) {
+                enqueueDatabaseOperation {
                     try {
                         val existing = db.bookmarksQueries.getBookmarkByUrl(safeUrl).executeAsOneOrNull()
                         if (existing != null) {
@@ -838,7 +864,7 @@ class BrowserViewModel(
             }
             is BrowserIntent.DeleteBookmark -> {
                 val db = database ?: return
-                scope.launch(dbDispatcher) {
+                enqueueDatabaseOperation {
                     try {
                         db.bookmarksQueries.deleteBookmark(intent.id)
                         val list = db.bookmarksQueries.getAllBookmarks().executeAsList().map {
@@ -852,14 +878,17 @@ class BrowserViewModel(
             }
             is BrowserIntent.LoadHistory -> refreshHistory()
             is BrowserIntent.DeleteHistoryItem -> {
+                // History shows one row per URL, even when a temporary visit masks a saved visit.
+                val url = _state.value.history.firstOrNull { it.id == intent.id }?.url ?: return
+                _state.update { state -> state.copy(history = state.history.filterNot { it.url == url }) }
                 val db = database ?: return
-                scope.launch(dbDispatcher) {
+                enqueueDatabaseOperation {
                     try {
-                        db.historyQueries.deleteHistoryById(intent.id)
+                        db.historyQueries.deleteHistoryByUrl(url)
                         val list = db.historyQueries.getAllHistory().executeAsList().map {
                             HistoryEntry(id = it.id, url = it.url, title = it.title, visitedAt = it.visitedAt)
                         }
-                        _state.update { it.copy(history = list) }
+                        publishSavedHistory(list)
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
@@ -868,9 +897,10 @@ class BrowserViewModel(
             is BrowserIntent.ClearHistory -> {
                 val db = database ?: return
                 _state.value = _state.value.copy(history = emptyList())
-                scope.launch(dbDispatcher) {
+                enqueueDatabaseOperation {
                     try {
                         db.historyQueries.clearAllHistory()
+                        publishSavedHistory(emptyList())
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
@@ -895,8 +925,8 @@ class BrowserViewModel(
                     _state.update { it.copy(mediaTabId = null, isAudioPlaying = false, mediaMetadata = MediaMetadataState()) }
                     return
                 }
-                val cleanTitle = intent.title.ifBlank { tab.title.ifBlank { "Peach Browser" } }
-                val cleanArtist = intent.artist.ifBlank { normalizeDomain(tab.url) }
+                val cleanTitle = intent.title.ifBlank { tab.title.ifBlank { "Peach Browser" } }.take(160)
+                val cleanArtist = intent.artist.ifBlank { normalizeDomain(tab.url) }.take(100)
                 val updatedMeta = MediaMetadataState(
                     title = cleanTitle,
                     artist = cleanArtist,
@@ -937,7 +967,7 @@ class BrowserViewModel(
                 val now = currentTimeMillis()
                 val stampedItem = if (intent.item.timestamp > 0L) intent.item else intent.item.copy(timestamp = now)
                 val updatedSession = listOf(stampedItem) + _state.value.sessionDownloads.filter { it.id != stampedItem.id }
-                if (_state.value.isPrivateMode) {
+                if (_state.value.isPrivateMode || _state.value.isClearSessionOnExitEnabled) {
                     _state.value = _state.value.copy(sessionDownloads = updatedSession)
                 } else {
                     val updatedAllTime = pruneOlderThan30Days(
@@ -973,17 +1003,25 @@ class BrowserViewModel(
             }
             is BrowserIntent.RemoveDownloadItem -> {
                 val target = _state.value.downloads.find { it.id == intent.id }
-                    ?: _state.value.sessionDownloads.find { it.id == intent.id }
-                if (intent.deleteFromStorage && target != null) {
-                    deleteDownloadedFileFromStorage(target)
+                    ?: _state.value.sessionDownloads.find { it.id == intent.id } ?: return
+                scope.launch {
+                    val removed = !intent.deleteFromStorage ||
+                        withContext(dbDispatcher) { deleteDownloadedFileFromStorage(target) }
+                    val state = _state.value
+                    // A session reset or a different transfer can supersede this request.
+                    fun matches(item: DownloadItem) = item.id == target.id && item.timestamp == target.timestamp
+                    if (state.sessionDownloads.none(::matches) && state.downloads.none(::matches)) return@launch
+                    if (!removed) {
+                        _state.update { it.copy(downloadRemovalFailed = true) }
+                        return@launch
+                    }
+                    val saved = state.downloads.filterNot(::matches)
+                    _state.update { it.copy(sessionDownloads = it.sessionDownloads.filterNot(::matches), downloads = saved) }
+                    if (saved != state.downloads) persistAllTimeDownloads(saved)
                 }
-                val updatedSession = _state.value.sessionDownloads.filter { it.id != intent.id }
-                val updatedAllTime = _state.value.downloads.filter { it.id != intent.id }
-                _state.value = _state.value.copy(
-                    sessionDownloads = updatedSession,
-                    downloads = updatedAllTime
-                )
-                persistAllTimeDownloads(updatedAllTime)
+            }
+            BrowserIntent.DismissDownloadRemovalError -> {
+                _state.update { it.copy(downloadRemovalFailed = false) }
             }
             is BrowserIntent.ClearSessionDownloads -> {
                 _state.value = _state.value.copy(sessionDownloads = emptyList())
@@ -1031,7 +1069,7 @@ class BrowserViewModel(
         }
     }
 
-    private fun triggerSleepTimerExpiration(action: SleepTimerAction) {
+    internal fun triggerSleepTimerExpiration(action: SleepTimerAction, exitApp: () -> Unit = ::exitBrowserApp) {
         _state.value = _state.value.copy(sleepTimer = SleepTimerState())
         when (action) {
             SleepTimerAction.PAUSE_PLAYBACK -> {
@@ -1040,10 +1078,12 @@ class BrowserViewModel(
                 stopPlatformMediaService()
             }
             SleepTimerAction.CLOSE_TAB -> {
-                processIntent(BrowserIntent.CloseCurrentTab)
+                processIntent(BrowserIntent.CloseTab(_state.value.mediaTabId ?: _state.value.activeTabId))
             }
             SleepTimerAction.CLOSE_APP -> {
-                exitBrowserApp()
+                // iOS stays alive. Reset both the tab model and the native pool together.
+                resetToCleanSession()
+                exitApp()
             }
         }
     }

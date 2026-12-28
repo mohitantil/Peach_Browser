@@ -396,8 +396,11 @@ class PeachMediaService : Service() {
             SessionPermissionManager.clearAllPermissions()
             revokeOsSensorPermissionsOnKill(this)
             if (shouldClearSessionOnTaskRemoved()) {
-                clearAllTabWebViews()
-                clearBrowserSession()
+                val browser = GlobalContext.getOrNull()?.getOrNull<BrowserViewModel>()
+                if (browser != null) browser.resetToCleanSession() else {
+                    clearAllTabWebViews()
+                    clearBrowserSession()
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -448,10 +451,12 @@ class PeachMediaService : Service() {
             isPlaying: Boolean = true
         ) {
             try {
+                val privateSession = GlobalContext.getOrNull()?.getOrNull<BrowserViewModel>()
+                    ?.state?.value?.isPrivateMode != false
                 val intent = Intent(context, PeachMediaService::class.java).apply {
                     action = ACTION_START
-                    putExtra(EXTRA_TITLE, title)
-                    putExtra(EXTRA_ARTIST, artist)
+                    putExtra(EXTRA_TITLE, if (privateSession) "Peach Browser" else title.take(160))
+                    putExtra(EXTRA_ARTIST, if (privateSession) "Private playback" else artist.take(100))
                     putExtra(EXTRA_IS_PLAYING, isPlaying)
                 }
                 if (isServiceRunning) context.startService(intent)

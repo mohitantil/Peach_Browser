@@ -8,6 +8,7 @@ import platform.WebKit.WKScriptMessage
 import platform.WebKit.WKScriptMessageHandlerProtocol
 import platform.WebKit.WKUserContentController
 import platform.WebKit.WKWebView
+import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
 
 internal class MediaMessageHandler(
@@ -37,6 +38,12 @@ internal class MediaMessageHandler(
 }
 
 object IosTabWebViewPool {
+    internal var sessionStore = WKWebsiteDataStore.nonPersistentDataStore()
+        private set
+
+    internal fun rotateSessionStore() {
+        sessionStore = WKWebsiteDataStore.nonPersistentDataStore()
+    }
     private val pool = mutableMapOf<String, WKWebView>()
 
     private var interrupted: String? = null

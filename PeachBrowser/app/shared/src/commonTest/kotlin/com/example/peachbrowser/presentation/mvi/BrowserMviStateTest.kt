@@ -46,14 +46,9 @@ class BrowserMviStateTest {
     }
 
     @Test
-    fun testDefaultSiteExceptionsContainIdentityInfrastructureOnly() {
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("accounts.google.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("appleid.apple.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("login.microsoftonline.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("clerk.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("auth0.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("okta.com"))
-        assertTrue(DEFAULT_SITE_EXCEPTIONS.contains("challenges.cloudflare.com"))
+    fun identityProvidersAreNeverExemptedByDefault() {
+        assertTrue(DEFAULT_SITE_EXCEPTIONS.isEmpty())
+        assertTrue(BrowserState().siteExceptions.isEmpty())
     }
 
     @Test

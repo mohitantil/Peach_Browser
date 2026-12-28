@@ -6,5 +6,5 @@ actual fun postSensorNotification(origin: String, sensors: Set<SensorType>) {}
 actual fun cancelSensorNotification() {}
 actual fun openDownloadsFolder() {}
 actual fun openDownloadedFile(item: DownloadItem) {}
-actual fun deleteDownloadedFileFromStorage(item: DownloadItem) {}
+actual fun deleteDownloadedFileFromStorage(item: DownloadItem): Boolean = false
 actual fun syncDownloadsWithStorage(items: List<DownloadItem>): List<DownloadItem> = items

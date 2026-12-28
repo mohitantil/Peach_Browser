@@ -26,18 +26,6 @@ object UrlSanitizer {
         RegexOption.IGNORE_CASE
     )
 
-    private val IDENTITY_PROVIDER_DOMAINS = setOf(
-        "accounts.google.com",
-        "appleid.apple.com",
-        "login.microsoftonline.com",
-        "login.live.com",
-        "auth.openai.com",
-        "auth0.com",
-        "okta.com",
-        "clerk.com",
-        "clerk.accounts.dev"
-    )
-
     data class ParsedUrl(
         val host: String,
         val path: String,
@@ -62,11 +50,7 @@ object UrlSanitizer {
                 "/"
             }
 
-            val queryPart = if (trimmed.contains('?')) {
-                trimmed.substringAfter('?').substringBefore('#')
-            } else {
-                ""
-            }
+            val queryPart = trimmed.substringBefore('#').substringAfter('?', "")
             val queryParams = if (queryPart.isNotBlank()) queryPart.split('&') else emptyList()
 
             return ParsedUrl(host = hostPart, path = pathPart.lowercase(), queryParams = queryParams)
@@ -75,43 +59,7 @@ object UrlSanitizer {
         }
     }
 
-    fun isAuthOrOAuthUrl(url: String): Boolean {
-        val parsed = parseUrl(url) ?: return false
-        val host = parsed.host
-
-        // 1. Identity Provider Host Match (exact or subdomain)
-        if (IDENTITY_PROVIDER_DOMAINS.any { host == it || host.endsWith(".$it") }) {
-            return true
-        }
-
-        val queryKeys = parsed.queryParams.map { it.substringBefore('=').trim().lowercase() }.toSet()
-
-        // 2. RFC 6749 Section 4.1.1: Authorization Request
-        if (queryKeys.contains("client_id") && (queryKeys.contains("response_type") || queryKeys.contains("redirect_uri"))) {
-            return true
-        }
-
-        // 3. RFC 6749 Section 4.1.2 & 4.1.2.1: Authorization Response (Success or Error)
-        val hasAuthToken = queryKeys.contains("code") || queryKeys.contains("error")
-        if (hasAuthToken && queryKeys.contains("state")) {
-            return true
-        }
-        val path = parsed.path
-        val isCallbackPath = path.contains("/callback") || 
-                             path.contains("/oauth2/code/") || 
-                             path.contains("/auth/callback") ||
-                             path.endsWith("/callback")
-        if (hasAuthToken && isCallbackPath) {
-            return true
-        }
-
-        // 4. Known multi-purpose identity endpoints
-        if (host == "github.com" && path.startsWith("/login/oauth")) {
-            return true
-        }
-
-        return false
-    }
+    fun isAuthOrOAuthUrl(url: String): Boolean = SignInPolicy.classify(url).preserveUrl
 
     /**
      * Bypasses Google AMP cache redirects to extract the canonical publisher URL.
@@ -165,7 +113,7 @@ object UrlSanitizer {
         }
     }
 
-    private fun decodePercent(input: String): String {
+    internal fun decodePercent(input: String): String {
         val sb = StringBuilder()
         var i = 0
         while (i < input.length) {
@@ -209,18 +157,28 @@ object UrlSanitizer {
 
     fun isUnsafeScheme(raw: String): Boolean {
         val compact = raw.filter { it > ' ' && it != '\u007F' }.lowercase()
-        return compact.startsWith("javascript:") ||
+        return compact.startsWith("file:") || compact.startsWith("content:") ||
+            compact.startsWith("intent:") || compact.startsWith("javascript:") ||
             compact.startsWith("data:") ||
             compact.startsWith("vbscript:")
+    }
+
+    fun isWebUrl(raw: String): Boolean {
+        if (raw.any { it <= ' ' || it == '\u007f' || it == '\\' }) return false
+        if (!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) return false
+        val authority = raw.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank() || '@' in authority || '%' in authority) return false
+        val host = extractRawHost(raw)
+        if (host.isEmpty() || host == "[]" || (host.startsWith('[') && ']' !in authority)) return false
+        val suffix = if (authority.startsWith('[')) authority.substringAfter(']') else authority.dropWhile { it != ':' }
+        return suffix.isEmpty() || (suffix.startsWith(':') && (suffix.drop(1).toIntOrNull() ?: 0) in 1..65535)
     }
 
     fun hasExplicitSafeScheme(raw: String): Boolean {
         val lower = raw.trim().lowercase()
         return lower.startsWith("http://") ||
             lower.startsWith("https://") ||
-            lower.startsWith("file://") ||
-            lower.startsWith("content://") ||
-            lower.startsWith("about:")
+            lower == "about:blank"
     }
 
     private val IPV4_REGEX = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
@@ -291,4 +249,13 @@ object UrlSanitizer {
     }
 
     fun sanitize(url: String): String = stripTrackingParams(deAmp(url))
+
+    /** Apply the same policy before an app-initiated load, including HTTP upgrades. */
+    fun navigationTarget(url: String, deAmpEnabled: Boolean, trackingEnabled: Boolean): String? {
+        if (!isWebUrl(url)) return null
+        var target = if (deAmpEnabled) deAmp(url) else url
+        if (trackingEnabled) target = stripTrackingParams(target)
+        if (target.startsWith("http://", true)) target = "https://" + target.substringAfter("://")
+        return target.takeIf(::isWebUrl)
+    }
 }

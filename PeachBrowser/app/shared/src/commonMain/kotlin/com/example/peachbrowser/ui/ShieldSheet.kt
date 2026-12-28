@@ -78,7 +78,7 @@ fun ShieldSheet(
             blockTrackersAndAds = !isSiteException && browserState.isAdBlockEnabled,
             blockScripts = false,
             blockFingerprinting = !isSiteException && browserState.isAdBlockEnabled && browserState.isFarblingEnabled,
-            blockCookies = !isSiteException && (browserState.isAdBlockEnabled || browserState.isPrivateMode),
+            blockCookies = browserState.isAdBlockEnabled || browserState.isPrivateMode,
             blockedCount = blockedCount
         )
     }
@@ -110,6 +110,8 @@ fun ShieldSheet(
     }
 
     val effectiveUp = shieldsUp && !isSiteException
+    val cookiesBlocked = browserState.isPrivateMode ||
+        (blockCookies && (if (hasOverride) shieldsUp else browserState.isAdBlockEnabled))
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -253,10 +255,12 @@ fun ShieldSheet(
                             color = if (effectiveUp) PeachColors.ShieldActive else PeachColors.Ink
                         )
                         Text(
-                            text = if (effectiveUp)
-                                "Ads, trackers & third-party cookies filtered"
-                            else
-                                "Temporarily disabled for login or site fixes",
+                            text = when {
+                                effectiveUp && blockTrackers && cookiesBlocked -> "Ads, trackers & third-party cookies filtered"
+                                effectiveUp && blockTrackers -> "Ads and trackers filtered"
+                                cookiesBlocked -> "Third-party cookies blocked"
+                                else -> "Ad and cookie filtering is off"
+                            },
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 12.sp,
                             color = PeachColors.Muted
@@ -315,8 +319,8 @@ fun ShieldSheet(
                             Text(
                                 text = when {
                                     isInheritedException -> "Removes exception for $matchedExceptionDomain"
-                                    isSiteException -> "Removes filters and allows login/CAPTCHA scripts"
-                                    else -> "Use if login, signup, or page layout breaks"
+                                    isSiteException -> "Ad and fingerprint filters are off"
+                                    else -> "Skip ad and fingerprint filters for this site"
                                 },
                                 fontFamily = FontFamily.SansSerif,
                                 fontSize = 11.sp,
@@ -390,9 +394,9 @@ fun ShieldSheet(
                     ShieldRowItem(
                         icon = "🍪",
                         title = "Block third-party cookies",
-                        subtitle = "Turn off if embedded logins fail",
-                        checked = blockCookies && effectiveUp,
-                        enabled = effectiveUp && host.isNotBlank(),
+                        subtitle = if (browserState.isPrivateMode) "Always blocked during private browsing" else "Sign-in pages follow this setting",
+                        checked = cookiesBlocked,
+                        enabled = !browserState.isPrivateMode && effectiveUp && host.isNotBlank(),
                         onCheckedChange = { checked ->
                             blockCookies = checked
                             emitUpdate(newBlockCookies = checked)
@@ -454,7 +458,7 @@ fun ShieldSheet(
                                 Column {
                                     Text(
                                         when {
-                                            isHttps -> "Connection is encrypted"
+                                            isHttps -> "HTTPS address"
                                             isLocal -> "Local document"
                                             isBlankOrAbout -> "No network connection"
                                             else -> "Connection is not encrypted"
@@ -466,7 +470,7 @@ fun ShieldSheet(
                                     )
                                     Text(
                                         when {
-                                            isHttps -> "Mixed content blocked while shields are on"
+                                            isHttps -> "Mixed content blocked on Android"
                                             isLocal -> "Loaded from device storage"
                                             isBlankOrAbout -> "Internal or blank page"
                                             else -> "No HTTPS on current URL"

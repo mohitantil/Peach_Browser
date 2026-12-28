@@ -1,9 +1,11 @@
 package com.example.peachbrowser.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -24,13 +26,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.QuickLink
-import com.example.peachbrowser.util.UrlSanitizer
+import com.example.peachbrowser.presentation.mvi.addressIntent
 import org.jetbrains.compose.resources.painterResource
 import peachbrowser.app.shared.generated.resources.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LandingPage(
+    searchEngine: String = "DuckDuckGo",
+    isFocusMode: Boolean = false,
+    isPrivateMode: Boolean = false,
     quickLinks: List<QuickLink> = listOf(
         QuickLink("DuckDuckGo", "duckduckgo.com", "🔍"),
         QuickLink("YouTube", "youtube.com", "▶️"),
@@ -41,6 +46,7 @@ fun LandingPage(
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var removeLink by remember { mutableStateOf<QuickLink?>(null) }
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
     var newSiteUrl by remember { mutableStateOf("") }
@@ -61,143 +67,155 @@ fun LandingPage(
             .fillMaxSize()
             .background(Color(0xFFFAFAFA))
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(66.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Spacer(modifier = Modifier.height(20.dp))
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(modifier = Modifier.height(20.dp))
 
-            // Logo / Branding
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 36.dp)
-            ) {
-                Image(
-                    painter = painterResource(Res.drawable.peach_hero),
-                    contentDescription = "Peach Mascot",
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "Peach Browser",
-                        color = Color(0xFF1E1E2E),
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                    Text(
-                        text = "Private • Ad-Free",
-                        color = Color(0xFF6C4AB6),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                }
-            }
-
-            // Center Search Bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                placeholder = {
-                    Text("Search the web or type a URL", color = Color(0xFF757575), fontFamily = FontFamily.SansSerif, fontSize = 14.sp)
-                },
-                leadingIcon = {
-                    Text("🔍", fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
-                },
-                shape = CircleShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF7E57C2),
-                    unfocusedBorderColor = Color(0xFFE0E0E0),
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedTextColor = Color(0xFF1E1E2E),
-                    unfocusedTextColor = Color(0xFF1E1E2E)
-                ),
-                singleLine = true,
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onDone = {
-                        val input = searchQuery.trim()
-                        if (input.isNotEmpty() && !UrlSanitizer.isUnsafeScheme(input)) {
-                            if (UrlSanitizer.hasExplicitSafeScheme(input) || (input.contains(".") && !input.contains(" "))) {
-                                onNavigate(BrowserIntent.LoadUrl(input))
-                            } else {
-                                onNavigate(BrowserIntent.SearchQuery(input))
-                            }
+                    // Logo / Branding
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 36.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(Res.drawable.peach_hero),
+                            contentDescription = "Peach Mascot",
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Peach Browser",
+                                color = Color(0xFF1E1E2E),
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.SansSerif
+                            )
+                            Text(
+                                text = when {
+                                    isPrivateMode && isFocusMode -> "Private browsing • Focus mode"
+                                    isPrivateMode -> "Private browsing"
+                                    isFocusMode -> "Focus mode"
+                                    else -> com.example.peachbrowser.util.SearchEngine.fromName(searchEngine).displayName
+                                },
+                                color = Color(0xFF6C4AB6),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.SansSerif
+                            )
                         }
                     }
-                )
-            )
 
-            Spacer(modifier = Modifier.height(36.dp))
+                    // Center Search Bar
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp),
+                        placeholder = {
+                            Text("Search the web or type a URL", color = Color(0xFF757575), fontFamily = FontFamily.SansSerif, fontSize = 14.sp)
+                        },
+                        leadingIcon = {
+                            Text("🔍", fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
+                        },
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF7E57C2),
+                            unfocusedBorderColor = Color(0xFFE0E0E0),
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White,
+                            focusedTextColor = Color(0xFF1E1E2E),
+                            unfocusedTextColor = Color(0xFF1E1E2E)
+                        ),
+                        singleLine = true,
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = {
+                                addressIntent(searchQuery)?.let(onNavigate)
+                            }
+                        )
+                    )
 
-            // Quick Links Grid Section
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Quick Access",
-                    color = Color(0xFF1E1E2E),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.SansSerif
-                )
-                Text(
-                    text = "+ Add Site",
-                    color = Color(0xFF7E57C2),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.SansSerif,
-                    modifier = Modifier.clickable {
-                        newSiteName = ""
-                        newSiteUrl = ""
-                        showAddSiteDialog = true
+                    if (isPrivateMode) {
+                        Text(
+                            "Private tabs leave no Peach history. Saved bookmarks and files stay on this device.",
+                            modifier = Modifier.padding(top = 16.dp, start = 12.dp, end = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = Color(0xFF57486F)
+                        )
                     }
-                )
-            }
+                    if (isFocusMode || isPrivateMode) return@Column
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(quickLinks) { link ->
+                    Spacer(modifier = Modifier.height(36.dp))
+
+                    // Quick links
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Quick Access",
+                            color = Color(0xFF1E1E2E),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif
+                        )
+                        Text(
+                            text = "+ Add Site",
+                            color = Color(0xFF7E57C2),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.SansSerif,
+                            modifier = Modifier.clickable {
+                                newSiteName = ""
+                                newSiteUrl = ""
+                                showAddSiteDialog = true
+                            }
+                        )
+                    }
+
+                }
+            }
+            if (!isFocusMode && !isPrivateMode) {
+                items(quickLinks, key = { it.url }) { link ->
                     val colorIndex = (link.title.hashCode() and 0x7FFFFFFF) % pastelColors.size
                     QuickLinkTile(
                         title = link.title,
                         emoji = link.iconEmoji,
                         bgColor = pastelColors[colorIndex],
+                        onRemove = { removeLink = link },
                         onClick = { onNavigate(BrowserIntent.LoadUrl(link.url)) }
                     )
                 }
 
-                item {
-                    QuickLinkTile(
-                        title = "Add Site",
-                        emoji = "➕",
-                        bgColor = Color(0xFFF2EDFA),
-                        onClick = {
-                            newSiteName = ""
-                            newSiteUrl = ""
-                            showAddSiteDialog = true
-                        }
-                    )
-                }
             }
         }
 
+        removeLink?.let { link ->
+            AlertDialog(
+                onDismissRequest = { removeLink = null },
+                title = { Text("Remove shortcut?") },
+                text = { Text(link.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onNavigate(BrowserIntent.RemoveQuickLink(link.url))
+                        removeLink = null
+                    }) { Text("Remove") }
+                },
+                dismissButton = { TextButton(onClick = { removeLink = null }) { Text("Cancel") } }
+            )
+        }
         if (showAddSiteDialog) {
             AlertDialog(
                 onDismissRequest = { showAddSiteDialog = false },
@@ -258,11 +276,12 @@ fun QuickLinkTile(
     title: String,
     emoji: String,
     bgColor: Color,
+    onRemove: () -> Unit,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onRemove, onLongClickLabel = "Remove shortcut")
     ) {
         Surface(
             modifier = Modifier.size(64.dp),

@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -73,6 +75,51 @@ class BrowserViewModelTest {
         assertEquals(null, vm.state.value.mediaTabId)
     }
 
+    @Test
+    fun focusModePersistsIndependentlyOfBlocking() {
+        val (vm, db) = createViewModel()
+        val before = vm.state.value
+        assertFalse(before.isFocusMode)
+        vm.processIntent(BrowserIntent.ToggleFocusMode(true))
+        assertEquals(before.copy(isFocusMode = true), vm.state.value)
+        val restored = createViewModel(db).first
+        assertTrue(restored.state.value.isFocusMode)
+        assertTrue(restored.state.value.isAdBlockEnabled)
+    }
+
+    @Test
+    fun playbackControlsFollowThePlayingTabAcrossNavigation() {
+        val (vm, _) = createViewModel()
+        val player = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.UpdateMediaMetadata("Track", "Artist", "", true, player))
+        vm.processIntent(BrowserIntent.AddTab("example.org"))
+        val reader = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.SetAudioPlaying(false, reader))
+        vm.processIntent(BrowserIntent.GoHome)
+        assertEquals(player, vm.state.value.mediaTabId)
+        assertTrue(vm.state.value.isAudioPlaying)
+        vm.processIntent(BrowserIntent.CloseTab(player))
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true, player))
+        assertFalse(vm.state.value.isAudioPlaying)
+        assertEquals(null, vm.state.value.mediaTabId)
+    }
+
+    @Test
+    fun privateModeResetsTabsAndNeverPromotesPrivateRecords() {
+        val (vm, db) = createViewModel()
+        vm.processIntent(BrowserIntent.AddTab("https://ordinary.example"))
+        vm.processIntent(BrowserIntent.TogglePrivateMode(true))
+        assertEquals(1, vm.state.value.tabs.size)
+        assertEquals("", vm.state.value.currentUrl)
+        vm.processIntent(BrowserIntent.PageLoaded("https://secret.example", "Private"))
+        vm.processIntent(BrowserIntent.AddDownload(DownloadItem(12L, "note.txt", "https://secret.example")))
+        vm.processIntent(BrowserIntent.TogglePrivateMode(false))
+        assertEquals("", vm.state.value.currentUrl)
+        assertTrue(vm.state.value.sessionDownloads.isEmpty())
+        assertTrue(vm.state.value.downloads.isEmpty())
+        assertTrue(db.historyQueries.getAllHistory().executeAsList().isEmpty())
+    }
+
     @AfterTest
     fun tearDown() {
         activeScopes.forEach { it.cancel() }
@@ -99,8 +146,91 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun defaultSessionLeavesNoHistoryOrDownloadRecordsOnDisk() {
+        val (vm, db) = createViewModel()
+        vm.processIntent(BrowserIntent.PageLoaded("https://reader.example", "Read"))
+        vm.processIntent(BrowserIntent.AddDownload(DownloadItem(5, "note.txt", "https://reader.example/note")))
+        vm.processIntent(BrowserIntent.LoadHistory)
+        assertEquals(1, vm.state.value.history.size)
+        assertEquals(1, vm.state.value.sessionDownloads.size)
+        assertTrue(db.historyQueries.getAllHistory().executeAsList().isEmpty())
+        assertTrue(createViewModel(db).first.state.value.downloads.isEmpty())
+        vm.resetToCleanSession()
+        assertTrue(vm.state.value.history.isEmpty())
+        assertTrue(vm.state.value.sessionDownloads.isEmpty())
+        assertTrue(vm.state.value.currentUrl.isEmpty())
+    }
+
+    @Test
+    fun expiredDownloadRecordsAreRemovedFromStorageOnStartup() {
+        val (_, db) = createViewModel()
+        val expired = DownloadItem(2, "expired.txt", "https://example.org/old", timestamp = 1)
+        db.settingsQueries.setSetting("all_time_downloads",
+            Json.encodeToString(listOf(expired)))
+        val (reopened, _) = createViewModel(db)
+        assertTrue(reopened.state.value.downloads.isEmpty())
+        assertEquals("[]", db.settingsQueries.getSetting("all_time_downloads").executeAsOne())
+    }
+
+    @Test
+    fun deletingATemporaryVisitAlsoDeletesTheSavedCopy() {
+        val (vm, db) = createViewModel()
+        val url = "https://reader.example/one"
+        val other = "https://reader.example/two"
+        vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(false))
+        vm.processIntent(BrowserIntent.PageLoaded(url, "Saved"))
+        vm.processIntent(BrowserIntent.PageLoaded(other, "Keep"))
+        vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(true))
+        vm.processIntent(BrowserIntent.PageLoaded(url, "Temporary"))
+        val temporary = vm.state.value.history.single { it.url == url }
+        assertTrue(temporary.id < 0)
+        vm.processIntent(BrowserIntent.DeleteHistoryItem(temporary.id))
+        vm.processIntent(BrowserIntent.LoadHistory)
+        assertEquals(listOf(other), vm.state.value.history.map { it.url })
+        assertEquals(listOf(other), createViewModel(db).first.state.value.history.map { it.url })
+    }
+
+    @Test
+    fun failedDeviceDeletionRetainsBothDownloadRecords() {
+        val (vm, db) = createViewModel()
+        vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(false))
+        vm.processIntent(BrowserIntent.AddDownload(DownloadItem(41L, "f.txt", "https://a.example/f", isCompleted = true)))
+        // The JVM has no device download manager, so the platform cannot confirm removal.
+        vm.processIntent(BrowserIntent.RemoveDownloadItem(41L, deleteFromStorage = true))
+        assertTrue(vm.state.value.downloadRemovalFailed)
+        assertEquals(41L, vm.state.value.sessionDownloads.single().id)
+        assertEquals(41L, createViewModel(db).first.state.value.downloads.single().id)
+        vm.processIntent(BrowserIntent.DismissDownloadRemovalError)
+        assertFalse(vm.state.value.downloadRemovalFailed)
+        vm.processIntent(BrowserIntent.RemoveDownloadItem(41L))
+        assertTrue(vm.state.value.sessionDownloads.isEmpty())
+        assertTrue(createViewModel(db).first.state.value.downloads.isEmpty())
+    }
+
+    @Test
+    fun closingOnTimerLeavesACleanLandingTabWhenTheProcessContinues() {
+        val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.AddTab("https://music.example/playing"))
+        vm.processIntent(BrowserIntent.SetAudioPlaying(true))
+        val oldTab = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.StartSleepTimer(5, SleepTimerAction.CLOSE_APP))
+        var exitCalled = false
+        vm.triggerSleepTimerExpiration(SleepTimerAction.CLOSE_APP) {
+            exitCalled = true
+            val state = vm.state.value
+            assertNotEquals(oldTab, state.tabs.single().id)
+            assertEquals("", state.currentUrl)
+            assertFalse(state.sleepTimer.isActive)
+            assertFalse(state.isAudioPlaying)
+            assertEquals(null, state.mediaTabId)
+        }
+        assertTrue(exitCalled)
+    }
+
+    @Test
     fun testHistoryDeduplicatesAndRespectsPrivateMode() {
         val (vm, _) = createViewModel()
+        vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(false))
 
         vm.processIntent(BrowserIntent.PageLoaded("https://example.org", "Example"))
         vm.processIntent(BrowserIntent.PageLoaded("https://other.org", "Other"))
@@ -377,7 +507,7 @@ class BrowserViewModelTest {
     }
 
     @Test
-    fun testAddTabRejectsUnsafeSchemesAndPreservesLocalSchemes() {
+    fun testAddTabRejectsExecutableAndLocalSchemes() {
         val (vm, _) = createViewModel()
         val initialCount = vm.state.value.tabs.size
 
@@ -387,14 +517,14 @@ class BrowserViewModelTest {
         assertEquals(initialCount, vm.state.value.tabs.size)
 
         vm.processIntent(BrowserIntent.AddTab("file:///sdcard/index.html"))
-        assertEquals(initialCount + 1, vm.state.value.tabs.size)
-        assertEquals("file:///sdcard/index.html", vm.state.value.currentUrl)
+        assertEquals(initialCount, vm.state.value.tabs.size)
+        assertEquals("", vm.state.value.currentUrl)
 
         vm.processIntent(BrowserIntent.LoadUrl("CONTENT://com.android.providers.downloads/document/1"))
-        assertEquals("CONTENT://com.android.providers.downloads/document/1", vm.state.value.currentUrl)
+        assertEquals("", vm.state.value.currentUrl)
 
         vm.processIntent(BrowserIntent.LoadUrl("java\nscript:alert(1)"))
-        assertEquals("CONTENT://com.android.providers.downloads/document/1", vm.state.value.currentUrl)
+        assertEquals("", vm.state.value.currentUrl)
 
         vm.processIntent(BrowserIntent.AddTab("example.com"))
         assertEquals("https://example.com", vm.state.value.currentUrl)
@@ -411,6 +541,16 @@ class BrowserViewModelTest {
         assertEquals(1, vm.state.value.tabs.size)
 
         com.example.peachbrowser.util.ExternalLinkRouter.handleIncomingUrl("content://docs/page.html", vm)
-        assertEquals("content://docs/page.html", vm.state.value.currentUrl)
+        assertEquals("", vm.state.value.currentUrl)
+        val router = com.example.peachbrowser.util.ExternalLinkRouter
+        listOf("file:///sdcard/a", "intent://abc", "https://a@b.com", "https:///page", "https://host:0").forEach {
+            router.handleIncomingUrl(it, vm)
+            assertEquals("", vm.state.value.currentUrl)
+        }
+        router.handleIncomingUrl("http://news.example/story?utm_source=x&id=1", vm)
+        assertEquals("https://news.example/story?id=1", vm.state.value.currentUrl)
+        vm.processIntent(BrowserIntent.ToggleTrackingProtection(false))
+        router.handleIncomingUrl("https://news.example/story?utm_source=y", vm)
+        assertEquals("https://news.example/story?utm_source=y", vm.state.value.currentUrl)
     }
 }

@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -27,6 +29,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.ui.CommonBackHandler
+import com.example.peachbrowser.presentation.mvi.addressIntent
+import com.example.peachbrowser.ui.FindBar
 import com.example.peachbrowser.ui.LandingPage
 import com.example.peachbrowser.ui.MenuOverlay
 import com.example.peachbrowser.ui.ShieldSheet
@@ -39,6 +43,10 @@ import com.example.peachbrowser.ui.screens.tabs.TabsListScreen
 import com.example.peachbrowser.ui.theme.PeachColors
 import com.example.peachbrowser.ui.theme.PeachTheme
 import com.example.peachbrowser.util.UrlSanitizer
+import com.example.peachbrowser.util.ExamPortalWarning
+import com.example.peachbrowser.util.PortalLookup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.peachbrowser.util.rememberShareLauncher
 import com.example.peachbrowser.webview.PeachWebView
 import com.example.peachbrowser.webview.rememberPeachWebViewController
@@ -66,7 +74,7 @@ object DownloadsRoute
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App() {
+fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
     PeachTheme {
         val browserViewModel = koinInject<BrowserViewModel>()
         val browserState by browserViewModel.state.collectAsState()
@@ -91,11 +99,28 @@ fun App() {
         val menuSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val sleepTimerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val shieldSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var pendingPrivateMode by remember { mutableStateOf<Boolean?>(null) }
         var showMenuSheet by remember { mutableStateOf(false) }
         var showSleepTimerSheet by remember { mutableStateOf(false) }
         var showShieldSheet by remember { mutableStateOf(false) }
 
         val currentDisplayUrl = webViewController.currentUrl.ifBlank { browserState.currentUrl }
+        val addressWarning = remember(currentDisplayUrl) { ExamPortalWarning.assess(currentDisplayUrl) }
+        val topic = addressWarning?.lookupTopic(
+            browserState.isPortalLookupEnabled && isCurrentTabOnWeb && !isSubScreenOpen &&
+                !webViewController.isLoading && currentDisplayUrl == browserState.currentUrl,
+            browserState.isPrivateMode
+        )
+        var corroborated by remember(topic) { mutableStateOf(false) }
+        LaunchedEffect(topic) {
+            if (topic != null && portalLookup != null) {
+                corroborated = withContext(Dispatchers.Default) { portalLookup.corroborates(topic) }
+            }
+        }
+        val finder = webViewController.pageFinder
+        var finding by remember(browserState.activeTabId, currentDisplayUrl, isCurrentTabOnWeb, finder) {
+            mutableStateOf(false)
+        }
         val activeHost = remember(currentDisplayUrl) {
             UrlSanitizer.extractHost(currentDisplayUrl)
         }
@@ -103,16 +128,18 @@ fun App() {
             activeHost.isNotBlank() && browserState.siteExceptions.any { activeHost == it || activeHost.endsWith(".$it") }
         }
 
-        // Wire media pause action from browser controller
-        LaunchedEffect(webViewController) {
+        DisposableEffect(webViewController) {
             browserViewModel.onPausePlaybackAction = {
                 webViewController.pauseMedia()
             }
+            onDispose { browserViewModel.onPausePlaybackAction = null }
         }
 
         // Wire external link navigation to return to BrowserHomeRoute if a subscreen is open
         DisposableEffect(navController, isSubScreenOpen) {
             com.example.peachbrowser.util.ExternalLinkRouter.onNavigateToBrowserHome = {
+                webViewController.reset()
+                focusManager.clearFocus()
                 if (isSubScreenOpen) {
                     navController.navigate(BrowserHomeRoute) {
                         popUpTo(BrowserHomeRoute) { inclusive = false }
@@ -125,11 +152,30 @@ fun App() {
             }
         }
 
+        pendingPrivateMode?.let { enabled ->
+            AlertDialog(
+                onDismissRequest = { pendingPrivateMode = null },
+                title = { Text(if (enabled) "Start private browsing?" else "Leave private browsing?") },
+                text = { Text("Switching modes closes all tabs, stops playback and clears cookies and site data. You may need to sign in again. Bookmarks and downloaded files stay on your device.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingPrivateMode = null
+                        focusManager.clearFocus()
+                        webViewController.reset()
+                        addressText = ""
+                        browserViewModel.processIntent(BrowserIntent.TogglePrivateMode(enabled))
+                    }) { Text("Close tabs and switch") }
+                },
+                dismissButton = { TextButton(onClick = { pendingPrivateMode = null }) { Text("Cancel") } }
+            )
+        }
+
         // Sync address bar text with active page without clobbering active user typing
         LaunchedEffect(browserState.activeTabId) {
+            if (browserState.currentUrl.isBlank()) webViewController.reset()
             addressText = if (isLandingPage) "" else (webViewController.currentUrl.ifBlank { browserState.currentUrl })
         }
-        LaunchedEffect(browserState.currentUrl, webViewController.currentUrl, isLandingPage) {
+        LaunchedEffect(browserState.currentUrl, webViewController.currentUrl, isLandingPage, isAddressBarFocused) {
             if (!isAddressBarFocused) {
                 addressText = if (isLandingPage) {
                     ""
@@ -142,7 +188,8 @@ fun App() {
         }
 
         // Multiplatform Back Navigation & Backward Swipe Hierarchy
-        val isBackHandled = webViewController.isCustomViewShowing || isSubScreenOpen || showMenuSheet || showSleepTimerSheet || showShieldSheet || isCurrentTabOnWeb
+        val clearOnExit = browserState.isPrivateMode || browserState.isClearSessionOnExitEnabled
+        val isBackHandled = (clearOnExit && onExit != null) || isAddressBarFocused || webViewController.isCustomViewShowing || isSubScreenOpen || showMenuSheet || showSleepTimerSheet || showShieldSheet || isCurrentTabOnWeb
 
         CommonBackHandler(enabled = isBackHandled) {
             when {
@@ -156,6 +203,8 @@ fun App() {
                 showSleepTimerSheet -> showSleepTimerSheet = false
                 showShieldSheet -> showShieldSheet = false
 
+                finding -> finding = false
+                isAddressBarFocused -> focusManager.clearFocus()
                 // Priority 2: Pop sub-screens (Settings, TabsList, Bookmarks, History, Downloads)
                 isSubScreenOpen -> navController.popBackStack()
 
@@ -170,17 +219,20 @@ fun App() {
                     browserViewModel.processIntent(BrowserIntent.GoHome)
                 }
 
-                // Otherwise, system back cleanly minimizes/exits app on Landing page
+                clearOnExit -> onExit?.invoke()
             }
         }
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                if (!isSubScreenOpen && !webViewController.isCustomViewShowing) {
-                    Surface(
+                if (isCurrentTabOnWeb && !webViewController.isCustomViewShowing) {
+                    Column {
+                    if (finding && finder != null) {
+                        FindBar(finder, onClose = { finding = false })
+                    } else Surface(
                         color = Color.White,
-                        shadowElevation = if (isLandingPage) 0.dp else 4.dp,
+                        shadowElevation = 4.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                     Row(
@@ -199,7 +251,7 @@ fun App() {
                             onValueChange = { addressText = it },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .onFocusChanged { isAddressBarFocused = it.isFocused },
                             singleLine = true,
                             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.SansSerif, color = Color(0xFF1E1E2E)),
@@ -222,22 +274,27 @@ fun App() {
                                 }
                             },
                             trailingIcon = {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp)) {
-                                    if (webViewController.isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color(0xFF7E57C2)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "🔄",
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.clickable {
-                                                webViewController.reload()
-                                            }
-                                        )
+                                val editing = isAddressBarFocused && addressText.isNotEmpty()
+                                val loading = webViewController.isLoading
+                                IconButton(onClick = {
+                                    when {
+                                        editing -> addressText = ""
+                                        loading -> webViewController.stopLoading()
+                                        else -> webViewController.reload()
                                     }
+                                }) {
+                                    Text(
+                                        if (editing || loading) "×" else "↻",
+                                        fontSize = 23.sp,
+                                        color = Color(0xFF62439F),
+                                        modifier = Modifier.semantics {
+                                            contentDescription = when {
+                                                editing -> "Clear address"
+                                                loading -> "Stop loading"
+                                                else -> "Reload page"
+                                            }
+                                        }
+                                    )
                                 }
                             },
                             shape = CircleShape,
@@ -251,50 +308,67 @@ fun App() {
                             ),
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                                 onDone = {
-                                    val input = addressText.trim()
-                                    if (input.isNotBlank() && !UrlSanitizer.isUnsafeScheme(input)) {
-                                        if (UrlSanitizer.hasExplicitSafeScheme(input) || (input.contains(".") && !input.contains(" "))) {
-                                            browserViewModel.processIntent(BrowserIntent.LoadUrl(input))
-                                        } else {
-                                            browserViewModel.processIntent(BrowserIntent.SearchQuery(input))
-                                        }
-                                        val targetUrl = browserViewModel.state.value.currentUrl
-                                        if (targetUrl.isNotBlank()) {
-                                            webViewController.loadUrl(targetUrl)
-                                        }
+                                    addressIntent(addressText)?.let { intent ->
+                                        browserViewModel.processIntent(intent)
+                                        val target = browserViewModel.state.value.currentUrl
+                                        if (target.isNotBlank()) webViewController.loadUrl(target)
                                     }
                                     focusManager.clearFocus()
                                 }
                             )
                         )
                     }
+                    }
+                    if (addressWarning != null) {
+                        Column(Modifier.fillMaxWidth().background(Color(0xFFFFE9DA))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                addressWarning.message,
+                                color = Color(0xFF762B0E),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.SansSerif
+                            )
+                            addressWarning.portal?.let { portal ->
+                                TextButton(onClick = {
+                                    webViewController.reset()
+                                    browserViewModel.processIntent(BrowserIntent.AddTab(portal.searchUrl))
+                                }) {
+                                    Text(if (corroborated) "DuckDuckGo also lists ${portal.domain} ↗"
+                                        else "Check ${portal.domain} on DuckDuckGo ↗",
+                                        color = Color(0xFF762B0E), fontFamily = FontFamily.SansSerif)
+                                }
+                            }
+                        }
+                    }
+                    }
                 }
-            }
             },
             bottomBar = {
                 if (!webViewController.isCustomViewShowing && !isKeyboardOpen) {
-                    // Sleek, modern bottom navbar with horizontal drag gesture to switch tabs
-                    var bottomBarDrag by remember { mutableFloatStateOf(0f) }
-
                     Surface(
                     color = Color.White,
                     shadowElevation = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(browserState.activeTabId, browserState.tabs) {
+                        .pointerInput(browserState.activeTabId, browserState.tabs.map { it.id }) {
+                            var bottomBarDrag = 0f
+                            val threshold = 48.dp.toPx()
                             detectHorizontalDragGestures(
+                                onDragStart = { bottomBarDrag = 0f },
                                 onHorizontalDrag = { _, delta ->
                                     bottomBarDrag += delta
                                 },
                                 onDragEnd = {
-                                    if (bottomBarDrag > 50f) {
+                                    if (bottomBarDrag > threshold) {
                                         // Swipe right: previous tab
                                         val curIdx = browserState.tabs.indexOfFirst { it.id == browserState.activeTabId }
                                         if (curIdx > 0) {
                                             webViewController.reset()
                                             browserViewModel.processIntent(BrowserIntent.SwitchTab(browserState.tabs[curIdx - 1].id))
                                         }
-                                    } else if (bottomBarDrag < -50f) {
+                                    } else if (bottomBarDrag < -threshold) {
                                         // Swipe left: next tab
                                         val curIdx = browserState.tabs.indexOfFirst { it.id == browserState.activeTabId }
                                         if (curIdx != -1 && curIdx < browserState.tabs.size - 1) {
@@ -429,12 +503,16 @@ fun App() {
                         val currentTab = browserState.currentTab
                         val tabUrl = currentTab?.url ?: ""
                         if (tabUrl.isBlank()) {
-                            LandingPage(
-                                quickLinks = browserState.quickLinks,
-                                onNavigate = { intent ->
-                                    browserViewModel.processIntent(intent)
-                                }
-                            )
+                            key(currentTab?.id) {
+                                LandingPage(
+                                    modifier = Modifier.statusBarsPadding(),
+                                    searchEngine = browserState.searchEngine,
+                                    isFocusMode = browserState.isFocusMode,
+                                    isPrivateMode = browserState.isPrivateMode,
+                                    quickLinks = browserState.quickLinks,
+                                    onNavigate = browserViewModel::processIntent
+                                )
+                            }
                         } else {
                             key(currentTab?.id ?: "tab_1") {
                                 PeachWebView(
@@ -468,16 +546,25 @@ fun App() {
                     }
                     composable<SettingsRoute> {
                         SettingsScreen(
+                            isFocusMode = browserState.isFocusMode,
                             isBackgroundPlayEnabled = browserState.isBackgroundPlayEnabled,
                             isAdBlockEnabled = browserState.isAdBlockEnabled,
                             isPrivateMode = browserState.isPrivateMode,
                             isClearSessionOnExitEnabled = browserState.isClearSessionOnExitEnabled,
                             isTrackingProtectionEnabled = browserState.isTrackingProtectionEnabled,
+                            portalLookupEnabled = if (portalLookup != null) browserState.isPortalLookupEnabled else null,
                             isFarblingEnabled = browserState.isFarblingEnabled,
                             isDeAmpEnabled = browserState.isDeAmpEnabled,
                             searchEngine = browserState.searchEngine,
                             siteExceptions = browserState.siteExceptions,
-                            onIntent = { browserViewModel.processIntent(it) },
+                            onIntent = { intent ->
+                                if (intent is BrowserIntent.TogglePrivateMode) {
+                                    pendingPrivateMode = intent.enabled
+                                } else {
+                                    if (intent == BrowserIntent.ClearAllBrowsingData) webViewController.reset()
+                                    browserViewModel.processIntent(intent)
+                                }
+                            },
                             onNavigateBack = { navController.popBackStack() }
                         )
                     }
@@ -530,7 +617,9 @@ fun App() {
                     composable<DownloadsRoute> {
                         DownloadsScreen(
                             sessionDownloads = browserState.sessionDownloads,
+                            sessionOnly = clearOnExit,
                             allTimeDownloads = browserState.downloads,
+                            removalFailed = browserState.downloadRemovalFailed,
                             onIntent = { browserViewModel.processIntent(it) },
                             onNavigateBack = { navController.popBackStack() }
                         )
@@ -538,7 +627,7 @@ fun App() {
                 }
 
                 // Sleek Floating Sleep Timer Pill (visible when streaming audio or timer running)
-                if (!isSubScreenOpen && !webViewController.isCustomViewShowing && (browserState.isAudioPlaying || browserState.sleepTimer.isActive)) {
+                if (!isSubScreenOpen && !webViewController.isCustomViewShowing && ((browserState.isAudioPlaying && !browserState.isFocusMode) || browserState.sleepTimer.isActive)) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = if (browserState.sleepTimer.isActive) Color(0xFFFFECE5) else Color(0xFFEDE7F6),
@@ -581,15 +670,23 @@ fun App() {
                 containerColor = Color.Transparent,
                 dragHandle = null
             ) {
-                val activeUrlForMenu = webViewController.currentUrl.ifBlank { browserState.currentUrl }
+                val activeUrlForMenu = currentDisplayUrl.takeIf { browserState.currentUrl.isNotBlank() }.orEmpty()
                 val activeTitleForMenu = webViewController.currentTitle.ifBlank { browserState.activePageTitle }
                 val isBookmarked = browserState.bookmarks.any { it.url == activeUrlForMenu }
                 MenuOverlay(
                     onDismiss = { showMenuSheet = false },
+                    onExit = if (clearOnExit) onExit else null,
+                    onFind = if (isCurrentTabOnWeb && finder != null) ({ finding = true }) else null,
+                    onForward = if (isCurrentTabOnWeb && webViewController.canGoForward) webViewController::goForward else null,
+                    isFocusMode = browserState.isFocusMode,
+                    onToggleFocusMode = { browserViewModel.processIntent(BrowserIntent.ToggleFocusMode(it)) },
                     isPrivacyShieldEnabled = browserState.isAdBlockEnabled,
                     onTogglePrivacyShield = { browserViewModel.processIntent(BrowserIntent.ToggleAdBlock(it)) },
                     isPrivateBrowsingEnabled = browserState.isPrivateMode,
-                    onTogglePrivateBrowsing = { browserViewModel.processIntent(BrowserIntent.TogglePrivateMode(it)) },
+                    onTogglePrivateBrowsing = {
+                        showMenuSheet = false
+                        pendingPrivateMode = it
+                    },
                     canBookmarkCurrentPage = activeUrlForMenu.isNotBlank(),
                     isCurrentPageBookmarked = isBookmarked,
                     onToggleBookmarkCurrentPage = {

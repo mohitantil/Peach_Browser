@@ -6,7 +6,6 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.util.Base64
-import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.widget.Toast
@@ -14,6 +13,7 @@ import com.example.peachbrowser.currentTimeMillis
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.DownloadItem
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
+import com.example.peachbrowser.util.UrlSanitizer
 import com.example.peachbrowser.util.sanitizeDownloadFileName
 import java.io.File
 import java.io.FileOutputStream
@@ -33,6 +33,10 @@ internal fun enqueuePeachDownload(
             return
         }
         if (downloadUrl.startsWith("data:")) {
+            if (downloadUrl.length > 8 * 1024 * 1024) {
+                Toast.makeText(ctx, "Image too large for inline download", Toast.LENGTH_SHORT).show()
+                return
+            }
             val commaIndex = downloadUrl.indexOf(',')
             if (commaIndex != -1) {
                 val meta = downloadUrl.substring(5, commaIndex)
@@ -73,6 +77,10 @@ internal fun enqueuePeachDownload(
             return
         }
 
+        if (!downloadUrl.startsWith("https://", true) || !UrlSanitizer.isWebUrl(downloadUrl)) {
+            Toast.makeText(ctx, "Downloads require a secure link", Toast.LENGTH_SHORT).show()
+            return
+        }
         val resolvedMime = if (!mimetype.isNullOrBlank() && mimetype != "application/octet-stream") {
             mimetype
         } else {
@@ -91,10 +99,7 @@ internal fun enqueuePeachDownload(
             if (resolvedMime.isNotBlank()) {
                 setMimeType(resolvedMime)
             }
-            val cookies = CookieManager.getInstance().getCookie(downloadUrl)
-            if (!cookies.isNullOrBlank()) {
-                addRequestHeader("cookie", cookies)
-            }
+            // DownloadManager may follow cross-origin redirects. Never forward session cookies.
             if (!userAgent.isNullOrBlank()) {
                 addRequestHeader("User-Agent", userAgent)
             }
@@ -109,9 +114,9 @@ internal fun enqueuePeachDownload(
                 DownloadItem(
                     id = downloadId,
                     fileName = guessedFileName,
-                    url = downloadUrl,
+                    url = downloadUrl.substringBefore('?').substringBefore('#'),
                     mimeType = resolvedMime,
-                    progress = 5,
+                    progress = 0,
                     isCompleted = false,
                     localUri = null,
                     filePath = destFile.absolutePath,
@@ -121,7 +126,6 @@ internal fun enqueuePeachDownload(
         )
         Toast.makeText(ctx, "Downloading $guessedFileName", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
-        e.printStackTrace()
-        Toast.makeText(ctx, "Download failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, "Download failed", Toast.LENGTH_SHORT).show()
     }
 }

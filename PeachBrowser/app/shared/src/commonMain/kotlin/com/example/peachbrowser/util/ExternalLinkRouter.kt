@@ -16,7 +16,7 @@ object ExternalLinkRouter {
     )
 
     fun extractUrl(text: String): String? {
-        val trimmed = text.trim()
+        val trimmed = text.trim().take(16384)
         val match = URL_REGEX.find(trimmed) ?: return null
         var url = match.value
 
@@ -64,31 +64,21 @@ object ExternalLinkRouter {
         if (extracted != null) {
             handleIncomingUrl(extracted, vm)
         } else {
+            if (vm.state.value.currentUrl.isNotBlank()) vm.processIntent(BrowserIntent.AddTab(""))
             vm.processIntent(BrowserIntent.SearchQuery(trimmed))
             onNavigateToBrowserHome?.invoke()
         }
     }
 
     /**
-     * Handles incoming URLs or local document URIs from ACTION_VIEW, custom schemes, or external files.
+     * Accept only web navigation. Android previews explicitly granted documents separately.
      */
     fun handleIncomingUrl(rawUri: String, viewModel: BrowserViewModel? = activeViewModel) {
         val vm = viewModel ?: activeViewModel ?: return
         val trimmed = rawUri.trim()
-        if (trimmed.isBlank() || UrlSanitizer.isUnsafeScheme(trimmed)) return
-
-        // Clean & de-amp web links
-        val targetUrl = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-            var url = UrlSanitizer.stripTrackingParams(trimmed)
-            if (vm.state.value.isDeAmpEnabled) {
-                url = UrlSanitizer.deAmp(url)
-            }
-            url
-        } else {
-            trimmed
-        }
-
+        if (!UrlSanitizer.isWebUrl(trimmed)) return
         val state = vm.state.value
+        val targetUrl = trimmed
         val activeTab = state.currentTab
 
         // If current tab is empty / on landing page, load within this tab;

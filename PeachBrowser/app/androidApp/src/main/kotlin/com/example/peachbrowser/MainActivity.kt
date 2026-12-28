@@ -7,7 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.service.PeachMediaService
@@ -35,19 +34,30 @@ class MainActivity : ComponentActivity() {
 
         revokeOsSensorPermissionsOnKill(this)
 
-        val shouldResetSession = (!hasInitializedFreshSession || savedInstanceState == null) &&
+        // PeachApplication already cleared the cold profile before WebView initialization.
+        val shouldResetSession = hasInitializedFreshSession && savedInstanceState == null &&
             (browserViewModel.state.value.isClearSessionOnExitEnabled || browserViewModel.state.value.isPrivateMode)
         hasInitializedFreshSession = true
         if (shouldResetSession) {
             browserViewModel.resetToCleanSession()
         }
 
+        val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        fun protectPrivateWindow(enabled: Boolean) {
+            if (enabled) window.addFlags(secure) else window.clearFlags(secure)
+        }
+        protectPrivateWindow(browserViewModel.state.value.isPrivateMode)
+        lifecycleScope.launch {
+            browserViewModel.state.map { it.isPrivateMode }.distinctUntilChanged().collect { enabled ->
+                protectPrivateWindow(enabled)
+            }
+        }
         handleIncomingIntent(intent)
         observeMediaStateForPersistentNotification()
         observeDownloadsForNotificationPermission()
 
         setContent {
-            App()
+            App(onExit = { finishAndRemoveTask() }, portalLookup = com.example.peachbrowser.util.duckDuckGoLookup)
         }
     }
 
@@ -115,12 +125,15 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(incomingIntent: Intent?) {
         if (incomingIntent == null) return
         val action = incomingIntent.action ?: return
-        val type = incomingIntent.type
+        val type = incomingIntent.type?.substringBefore(';')
+        val readGranted = incomingIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
 
         when (action) {
             Intent.ACTION_VIEW -> {
                 val dataUri = incomingIntent.data
-                if (dataUri != null) {
+                if (dataUri?.scheme == "content") {
+                    if (readGranted) previewDocument(dataUri, type)
+                } else if (dataUri != null) {
                     ExternalLinkRouter.handleIncomingUrl(
                         rawUri = dataUri.toString(),
                         viewModel = browserViewModel
@@ -128,29 +141,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_SEND -> {
-                if (type?.startsWith("text/plain", ignoreCase = true) == true) {
+                if (type.equals("text/plain", ignoreCase = true)) {
                     val extraText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
                     if (!extraText.isNullOrBlank()) {
-                        ExternalLinkRouter.handleSharedText(
-                            sharedText = extraText,
-                            viewModel = browserViewModel
-                        )
-                    } else {
-                        val streamUri = IntentCompat.getParcelableExtra(
-                            incomingIntent,
-                            Intent.EXTRA_STREAM,
-                            android.net.Uri::class.java
-                        )
-                        if (streamUri != null) {
-                            ExternalLinkRouter.handleIncomingUrl(
-                                rawUri = streamUri.toString(),
-                                viewModel = browserViewModel
-                            )
+                        val link = ExternalLinkRouter.extractUrl(extraText)
+                        if (link != null) {
+                            ExternalLinkRouter.handleIncomingUrl(link, browserViewModel)
+                        } else {
+                            // A share may contain confidential text. Ask before sending it to search.
+                            android.app.AlertDialog.Builder(this)
+                                .setTitle("Search with ${browserViewModel.state.value.searchEngine}?")
+                                .setMessage(extraText.take(300))
+                                .setPositiveButton("Search") { _, _ ->
+                                    ExternalLinkRouter.handleSharedText(extraText, browserViewModel)
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                    } else if (readGranted) {
+                        // A stream shared with a URI grant is included in Android's ClipData.
+                        val clip = incomingIntent.clipData
+                        if (clip != null && clip.itemCount == 1) {
+                            clip.getItemAt(0).uri?.let { previewDocument(it, type) }
                         }
                     }
                 }
             }
         }
+        incomingIntent.clipData = null
         incomingIntent.data = null
         incomingIntent.removeExtra(Intent.EXTRA_TEXT)
         incomingIntent.removeExtra(Intent.EXTRA_STREAM)

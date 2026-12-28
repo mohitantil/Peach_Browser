@@ -109,8 +109,8 @@ actual fun postSensorNotification(origin: String, sensors: Set<SensorType>) {
         val notification = NotificationCompat.Builder(ctx, SENSOR_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("🔴 Privacy Shield: $sensorLabels Active")
-            .setContentText("Site: $origin • Session-only permission")
-            .setSubText("Tap or close tab to revoke")
+            .setContentText("Close the tab to revoke access")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -169,30 +169,22 @@ actual fun openDownloadedFile(item: DownloadItem) {
     openDownloadsFolder()
 }
 
-actual fun deleteDownloadedFileFromStorage(item: DownloadItem) {
-    val ctx = AndroidContextHolder.context ?: return
-    try {
+actual fun deleteDownloadedFileFromStorage(item: DownloadItem): Boolean {
+    val ctx = AndroidContextHolder.context ?: return false
+    return try {
         if (item.id > 0) {
-            val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-            dm?.remove(item.id)
+            val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false
+            // A saved path can be a guessed destination, or have been reused by another
+            // file. Without the manager's row, let the user verify the file in Downloads.
+            dm.remove(item.id) > 0
+        } else {
+            val file = File(item.filePath ?: return false)
+            val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            file.isFile && file.canonicalFile == File(downloads.canonicalFile, item.fileName) &&
+                file.name == item.fileName && file.delete()
         }
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val downloadsCanonical = downloadsDir.canonicalPath + File.separator
-        item.filePath?.let { path ->
-            val f = File(path)
-            if (f.exists() && f.canonicalPath.startsWith(downloadsCanonical)) {
-                f.delete()
-            }
-        }
-        val safeName = sanitizeDownloadFileName(item.fileName)
-        if (safeName != null) {
-            val pubFile = File(downloadsDir, safeName)
-            if (pubFile.exists() && pubFile.canonicalPath.startsWith(downloadsCanonical)) {
-                pubFile.delete()
-            }
-        }
-    } catch (e: Exception) {
-        e.printStackTrace()
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -308,9 +300,8 @@ actual fun syncDownloadsWithStorage(items: List<DownloadItem>): List<DownloadIte
                         DownloadManager.STATUS_PENDING,
                         DownloadManager.STATUS_PAUSED -> {
                             val calcProgress = when {
-                                totalBytes > 0L -> ((bytesSoFar * 100L) / totalBytes).toInt().coerceIn(1, 99)
-                                bytesSoFar > 0L -> 50
-                                else -> item.progress.coerceAtLeast(5)
+                                totalBytes > 0L -> ((bytesSoFar * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                else -> 0
                             }
                             updatedItem = item.copy(
                                 fileName = safeTitle,

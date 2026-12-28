@@ -16,15 +16,6 @@
 
     if (!currentHost) return;
 
-    const authChallengeHosts = [
-        'accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com',
-        'auth0.com', 'okta.com', 'clerk.com', 'clerk.accounts.dev', 'challenges.cloudflare.com'
-    ];
-
-    if (authChallengeHosts.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
-        return;
-    }
-
     try {
         if (window.PeachNativeBridge && typeof window.PeachNativeBridge.isShieldActive === 'function') {
             if (!window.PeachNativeBridge.isShieldActive(currentHost)) {
@@ -49,9 +40,10 @@
         'ins.adsbygoogle',
         '[id^="google_ads_iframe"]',
         '[id^="div-gpt-ad"]',
-        'iframe[src*="doubleclick.net"]',
-        'iframe[src*="googlesyndication.com"]',
-        'iframe[src*="googleadservices.com"]',
+        'iframe[src^="https://doubleclick.net/"]',
+        'iframe[src^="https://googleads.g.doubleclick.net/"]',
+        'iframe[src^="https://pagead2.googlesyndication.com/"]',
+        'iframe[src^="https://www.googleadservices.com/"]',
         '.trc_related_container',
         '.OUTBRAIN',
         '[data-widget-type="taboola"]',

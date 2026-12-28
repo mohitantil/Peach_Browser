@@ -34,7 +34,6 @@ object AppBackgroundTracker {
 object AndroidTabWebViewPool {
     private val pool = ConcurrentHashMap<String, PeachNativeWebView>()
     private val tabResetVersions = MutableStateFlow<Map<String, Int>>(emptyMap())
-    private val resetRecoveryUrls = ConcurrentHashMap<String, String>()
 
     private val STOP_MEDIA_STREAMS_JS = """
         (function() {
@@ -54,8 +53,6 @@ object AndroidTabWebViewPool {
 
     fun observeTabResetVersion(tabId: String): Flow<Int> =
         tabResetVersions.map { it[tabId] ?: 0 }.distinctUntilChanged()
-
-    fun consumeResetRecoveryUrl(tabId: String): String? = resetRecoveryUrls.remove(tabId)
 
     fun getOrCreate(
         tabId: String,
@@ -108,13 +105,9 @@ object AndroidTabWebViewPool {
     fun reloadOrResetTabs(tabIds: Set<String>) {
         if (tabIds.isEmpty()) return
         for (tabId in tabIds) {
-            val webView = pool[tabId]
-            val currentUrl = webView?.url?.takeIf { it.isNotBlank() && it != "about:blank" }
-                ?: webView?.lastSyncedBackUrl?.takeIf { it.isNotBlank() }
+            // The tab already tracks redirects and SPA navigation. Its current URL can
+            // also be replaced by a bookmark while the WebView is unmounted.
             remove(tabId)
-            if (currentUrl != null) {
-                resetRecoveryUrls[tabId] = currentUrl
-            }
             tabResetVersions.update { map ->
                 map + (tabId to ((map[tabId] ?: 0) + 1))
             }
@@ -124,16 +117,18 @@ object AndroidTabWebViewPool {
     fun remove(tabId: String) {
         stopTabMediaStreams(tabId)
         com.example.peachbrowser.util.SessionPermissionManager.clearTabPermissions(tabId)
-        resetRecoveryUrls.remove(tabId)
         val webView = pool.remove(tabId) ?: return
         val destroyAction = {
             try {
+                webView.boundController = null
+                webView.cancelPendingSensors?.invoke()
+                webView.pageFinder.clear()
                 webView.hideCustomViewIfShowing()
                 webView.dismissOAuthPopupIfShowing()
                 (webView.context as? MutableContextWrapper)?.baseContext = webView.context.applicationContext
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.stopLoading()
-                webView.clearCache(true)
+                webView.downloadDialog?.dismiss()
                 webView.clearFormData()
                 webView.clearHistory()
                 webView.removeAllViews()
@@ -156,6 +151,7 @@ object AndroidTabWebViewPool {
         for (key in keys) {
             remove(key)
         }
+        tabResetVersions.value = emptyMap()
     }
 
     fun stopActiveMediaStreams() {

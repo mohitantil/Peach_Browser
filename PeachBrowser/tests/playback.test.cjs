@@ -203,3 +203,34 @@ test('buffering and muted autoplay do not arm interruption recovery', () => {
     assert.equal(p.context.__PEACH_MEDIA_CONTROL__('interruptIfPaused'), false);
     assert.equal(el.paused, false);
 });
+
+const channel = fs.readFileSync(path.join(__dirname, '../app/androidApp/src/main/assets/media_channel.js'), 'utf8');
+
+test('Android playback channel sends bounded metadata and playback state on HTTPS pages', () => {
+    const p = page('radio.example');
+    delete p.context.PeachNativeBridge;
+    p.context.location.protocol = 'https:';
+    p.document.title = 'T'.repeat(500);
+    const events = [];
+    p.context.PeachPlayback = { postMessage: data => events.push(JSON.parse(data)) };
+    p.run(channel);
+    p.load('media_detector');
+    const track = p.element();
+    track.play();
+    track.pause();
+    p.flush();
+    assert.deepEqual(events.filter(e => !('title' in e)), [{ playing: true }, { playing: false }]);
+    assert.deepEqual(events[0], { title: 'T'.repeat(160), artist: 'radio.example', playing: true });
+});
+
+test('Android playback channel is unavailable on insecure pages and in subframes', () => {
+    for (const embedded of [false, true]) {
+        const p = page('radio.example');
+        delete p.context.PeachNativeBridge;
+        p.context.PeachPlayback = { postMessage: () => assert.fail('Unexpected playback message') };
+        p.context.location.protocol = embedded ? 'https:' : 'http:';
+        if (embedded) p.context.top = {};
+        p.run(channel);
+        assert.equal(p.context.PeachNativeBridge, undefined);
+    }
+});

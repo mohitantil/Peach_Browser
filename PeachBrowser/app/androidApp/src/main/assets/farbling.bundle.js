@@ -16,14 +16,26 @@
 
     if (!currentHost) return;
 
-    // Core identity and anti-bot challenge origins are exempted so login/signup flows keep working.
-    const authChallengeHosts = [
-        'accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com',
-        'auth0.com', 'okta.com', 'clerk.com', 'clerk.accounts.dev', 'challenges.cloudflare.com'
-    ];
+    // Only dedicated HTTPS identity documents get native graphics/audio APIs.
+    // A provider name elsewhere in the URL, or a generic /login, grants nothing.
+    const secure = location.protocol === 'https:' && !location.port;
+    if (secure && (
+        ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com',
+            'login.live.com', 'auth.openai.com', 'challenges.cloudflare.com'].includes(currentHost) ||
+        (['auth0.com', 'okta.com', 'clerk.com', 'clerk.accounts.dev'].some(d =>
+            currentHost === d || currentHost.endsWith('.' + d)) &&
+            /\/(?:u|login|oauth2?|authorize|sign-in|sign-up|sso|saml)(?:\/|$)/i.test(location.pathname))
+    )) return;
 
-    if (authChallengeHosts.some(d => currentHost === d || currentHost.endsWith('.' + d))) {
-        return;
+    // Some portals draw their own security code. Check just the canvas being read,
+    // including late-rendered SPA forms. Never read inputs or scan the whole document.
+    function verificationCanvas(canvas) {
+        if (!secure || !canvas || !canvas.isConnected ||
+            !/(captcha|security[-_]?code)/i.test(canvas.id || '')) return false;
+        const form = canvas.closest('form');
+        return !!form && !!form.querySelector(
+            'input[type="password"],input[autocomplete="one-time-code"],input[name*="captcha" i]'
+        );
     }
 
     try {
@@ -60,7 +72,7 @@
                 apply(target, thisArg, argArray) {
                     const imageData = Reflect.apply(target, thisArg, argArray);
                     try {
-                        if (imageData && imageData.data && imageData.data.length > 16) {
+                        if (imageData && imageData.data && imageData.data.length > 16 && !verificationCanvas(thisArg.canvas)) {
                                 const canvasW = thisArg && thisArg.canvas ? thisArg.canvas.width : (argArray[2] || 0);
                                 const canvasH = thisArg && thisArg.canvas ? thisArg.canvas.height : (argArray[3] || 0);
                                 if (canvasW > 0 && canvasW <= 1024 && canvasH > 0 && canvasH <= 1024) {
@@ -81,7 +93,7 @@
             HTMLCanvasElement.prototype.toDataURL = new Proxy(origToDataURL, {
                 apply(target, thisArg, argArray) {
                     try {
-                        if (thisArg && thisArg.width > 0 && thisArg.width <= 1024 && thisArg.height > 0 && thisArg.height <= 1024) {
+                        if (thisArg && thisArg.width > 0 && thisArg.width <= 1024 && thisArg.height > 0 && thisArg.height <= 1024 && !verificationCanvas(thisArg)) {
                             // Clone onto a temporary canvas so the visible page canvas is never mutated.
                             const copy = document.createElement('canvas');
                             copy.width = thisArg.width;

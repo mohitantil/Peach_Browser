@@ -32,11 +32,29 @@ import kotlinx.coroutines.delay
 fun DownloadsScreen(
     sessionDownloads: List<DownloadItem>,
     allTimeDownloads: List<DownloadItem>,
+    sessionOnly: Boolean = false,
+    removalFailed: Boolean = false,
     onIntent: (BrowserIntent) -> Unit = {},
     onNavigateBack: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Split Overview (Both), 1 = Current Session, 2 = Past 30 Days
     var nowMillis by remember { mutableLongStateOf(currentTimeMillis()) }
+
+    if (removalFailed) {
+        val dismiss = { onIntent(BrowserIntent.DismissDownloadRemovalError) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("Couldn’t remove download") },
+            text = { Text("The download is still listed. Check the file in your Downloads folder.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    dismiss()
+                    openDownloadsFolder()
+                }) { Text("Open Downloads") }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("Close") } }
+        )
+    }
 
     val hasActiveDownload = remember(sessionDownloads, allTimeDownloads) {
         sessionDownloads.any { !it.isCompleted && !it.isFailed } ||
@@ -65,7 +83,7 @@ fun DownloadsScreen(
                             color = Color(0xFF1E1E2E)
                         )
                         Text(
-                            "Real-time storage sync • 30-day history",
+                            if (sessionOnly) "New records clear on exit" else "30-day download history",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 11.sp,
                             color = Color(0xFF7E57C2)
@@ -122,8 +140,8 @@ fun DownloadsScreen(
             ) {
                 val tabs = listOf(
                     "Split View" to 0,
-                    "Current Session (${sessionDownloads.size})" to 1,
-                    "Past 30 Days (${allTimeDownloads.size})" to 2
+                    "Session (${sessionDownloads.size})" to 1,
+                    "Saved (${allTimeDownloads.size})" to 2
                 )
                 tabs.forEach { (label, idx) ->
                     val isSelected = selectedTab == idx
@@ -219,6 +237,7 @@ fun DownloadsScreen(
                             DownloadCardRow(
                                 item = item,
                                 nowMillis = nowMillis,
+                                temporary = allTimeDownloads.none { it.id == item.id },
                                 onOpen = { openDownloadedFile(item) },
                                 onDeleteFromPhone = {
                                     onIntent(BrowserIntent.RemoveDownloadItem(item.id, deleteFromStorage = true))
@@ -272,7 +291,7 @@ fun DownloadsScreen(
                                     Text("📥", fontSize = 36.sp)
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = "No downloads on phone storage from the past 30 days",
+                                        text = "No saved download records from the past 30 days",
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 13.sp,
                                         color = Color(0xFF757575)
@@ -302,9 +321,26 @@ fun DownloadsScreen(
 private fun DownloadCardRow(
     item: DownloadItem,
     nowMillis: Long,
+    temporary: Boolean = false,
     onOpen: () -> Unit,
     onDeleteFromPhone: () -> Unit
 ) {
+    var confirmDeletion by remember(item.id) { mutableStateOf(false) }
+    if (confirmDeletion) {
+        AlertDialog(
+            onDismissRequest = { confirmDeletion = false },
+            title = { Text(if (item.isCompleted) "Delete this file?" else "Remove download?") },
+            text = { Text(item.fileName, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeletion = false
+                    onDeleteFromPhone()
+                }) { Text(if (item.isCompleted) "Delete from device" else "Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeletion = false }) { Text("Cancel") } }
+        )
+    }
+
     val isImage = remember(item.fileName, item.mimeType) {
         val lower = item.fileName.lowercase()
         item.mimeType.startsWith("image/") ||
@@ -322,7 +358,7 @@ private fun DownloadCardRow(
         else -> "📦"
     }
 
-    val ageAndExpiryText = remember(item.timestamp, nowMillis) {
+    val ageAndExpiryText = if (temporary) "Session only • File stays on device" else remember(item.timestamp, nowMillis) {
         formatDownloadClockAge(item.timestamp, nowMillis)
     }
 
@@ -382,7 +418,7 @@ private fun DownloadCardRow(
                         if (sizeText.isNotBlank()) append(" • $sizeText")
                     }
                     else -> buildString {
-                        append("Downloading ${item.progress}%")
+                        append(if (item.totalBytes > 0L) "Downloading ${item.progress}%" else "Downloading")
                         if (sizeText.isNotBlank()) append(" • $sizeText")
                     }
                 }
@@ -409,8 +445,10 @@ private fun DownloadCardRow(
 
                 if (!item.isCompleted && !item.isFailed) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { (item.progress / 100f).coerceIn(0.05f, 1f) },
+                    if (item.totalBytes <= 0L) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color(0xFF7E57C2))
+                    } else LinearProgressIndicator(
+                        progress = { (item.progress / 100f).coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
@@ -421,7 +459,7 @@ private fun DownloadCardRow(
                 }
             }
 
-            IconButton(onClick = onDeleteFromPhone) {
+            IconButton(onClick = { confirmDeletion = true }) {
                 Text("🗑️", fontSize = 16.sp)
             }
         }
@@ -452,5 +490,5 @@ private fun formatDownloadClockAge(timestamp: Long, nowMillis: Long): String {
         elapsedDays == 1L -> "Yesterday"
         else -> "${elapsedDays}d ago"
     }
-    return "$agePart • Auto-clears in ${remainingDays}d"
+    return "$agePart • Record clears in ${remainingDays}d"
 }

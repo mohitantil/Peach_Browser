@@ -97,9 +97,6 @@ object AdBlocker {
     var globalSiteShieldOverrides: Map<String, SiteShieldConfig> = emptyMap()
 
     @Volatile
-    var currentMainFrameHost: String = ""
-
-    @Volatile
     var onBlockedCountChanged: ((host: String, count: Int) -> Unit)? = null
 
     private val blockedCounts = ConcurrentHashMap<String, AtomicInteger>()
@@ -129,8 +126,12 @@ object AdBlocker {
 
     fun isDomainMatching(host: String, domainSet: Set<String>): Boolean {
         if (host.isBlank()) return false
-        val clean = host.trim().lowercase()
-        return domainSet.any { clean == it || clean.endsWith(".$it") }
+        var candidate = host.trim().trimEnd('.').lowercase()
+        while (candidate.isNotEmpty()) {
+            if (candidate in domainSet) return true
+            candidate = candidate.substringAfter('.', "")
+        }
+        return false
     }
 
     private fun findLongestOverride(host: String): SiteShieldConfig? {
@@ -144,18 +145,15 @@ object AdBlocker {
 
     fun isShieldActiveForHost(host: String): Boolean {
         val cleanHost = UrlSanitizer.extractHost(host)
-        val cleanMain = UrlSanitizer.extractHost(currentMainFrameHost)
-        if (cleanHost.isNotBlank() && isDomainMatching(cleanHost, globalSiteExceptions)) {
-            return false
+        if (cleanHost.isBlank()) {
+            // Without an attributable origin the process-wide worker cannot inherit
+            // the most recently viewed tab's cookie or filtering exceptions.
+            return globalShieldEnabled || globalSiteShieldOverrides.values.any {
+                it.shieldsUp && it.blockTrackersAndAds
+            }
         }
-        if (cleanHost.isBlank() && cleanMain.isNotBlank() && isDomainMatching(cleanMain, globalSiteExceptions)) {
-            return false
-        }
-        val override = if (cleanHost.isNotBlank()) {
-            findLongestOverride(cleanHost)
-        } else {
-            findLongestOverride(cleanMain)
-        }
+        if (isDomainMatching(cleanHost, globalSiteExceptions)) return false
+        val override = findLongestOverride(cleanHost)
         return if (override != null) {
             override.shieldsUp && override.blockTrackersAndAds
         } else {
@@ -196,29 +194,18 @@ object AdBlocker {
                     if (request.isForMainFrame) return null
                     val reqUri = request.url ?: return null
                     val reqHost = (reqUri.host ?: "").lowercase()
-                    if (reqHost.isBlank()) return null
+                    if (reqHost.isBlank() || !isAdRequest(reqUri)) return null
 
                     val referer = request.requestHeaders?.get("Referer")
                         ?: request.requestHeaders?.get("referer")
                         ?: ""
-                    val originHost = UrlSanitizer.extractHost(referer).ifBlank {
-                        UrlSanitizer.extractHost(currentMainFrameHost)
-                    }
-                    if (isDomainMatching(reqHost, globalSiteExceptions) ||
-                        (originHost.isNotBlank() && isDomainMatching(originHost, globalSiteExceptions)) ||
-                        UrlSanitizer.isAuthOrOAuthUrl(reqUri.toString())
-                    ) {
-                        return null
-                    }
+                    // The worker is process-wide. An unrelated tab's exception is not evidence
+                    // about this request. OAuth-looking parameters never exempt a tracker.
+                    val originHost = UrlSanitizer.extractHost(referer)
                     val targetHost = originHost.ifBlank { reqHost }
-                    if (!isShieldActiveForHost(targetHost)) {
-                        return null
-                    }
-                    if (isAdRequest(reqUri)) {
-                        recordBlocked(targetHost)
-                        return createEmptyResponse()
-                    }
-                    return null
+                    if (!isShieldActiveForHost(originHost)) return null
+                    recordBlocked(targetHost)
+                    return createEmptyResponse()
                 }
             })
         } catch (_: Exception) {

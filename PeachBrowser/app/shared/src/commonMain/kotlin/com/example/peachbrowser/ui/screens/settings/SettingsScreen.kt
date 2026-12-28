@@ -25,11 +25,13 @@ import com.example.peachbrowser.ui.theme.PeachColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    isFocusMode: Boolean = false,
     isBackgroundPlayEnabled: Boolean = true,
     isAdBlockEnabled: Boolean = true,
     isPrivateMode: Boolean = false,
     isClearSessionOnExitEnabled: Boolean = true,
     isTrackingProtectionEnabled: Boolean = true,
+    portalLookupEnabled: Boolean? = null,
     isFarblingEnabled: Boolean = true,
     isDeAmpEnabled: Boolean = true,
     searchEngine: String = "DuckDuckGo",
@@ -38,6 +40,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var confirmClear by remember { mutableStateOf(false) }
     var showDataClearedSnackbar by remember { mutableStateOf(false) }
     var showAddExceptionDialog by remember { mutableStateOf(false) }
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
@@ -84,18 +87,27 @@ fun SettingsScreen(
                 Column {
                     SettingsToggleRow(
                         title = "Clear Session on Exit",
-                        subtitle = "Wipes cookies, web storage, and cache when closing the app.",
+                        subtitle = "Keep new history and download records in memory only. Closing Peach clears tabs, cookies, site data and cache. Saved files and bookmarks stay.",
                         checked = isClearSessionOnExitEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleClearSessionOnExit(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
                     SettingsToggleRow(
                         title = "Privacy Shield",
-                        subtitle = "Blocks ads, trackers, and third-party cookies.",
+                        subtitle = "Filter known ads and trackers and limit third-party cookies. Some ads may still appear.",
                         checked = isAdBlockEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleAdBlock(it)) }
                     )
                     HorizontalDivider(color = Color(0xFFF2F2F2))
+                    if (portalLookupEnabled != null) {
+                        SettingsToggleRow(
+                            title = "Check exam portal lookalikes",
+                            subtitle = "On suspicious sign-in pages, ask DuckDuckGo about the exam authority by name. Private tabs use local checks only.",
+                            checked = portalLookupEnabled,
+                            onCheckedChange = { onIntent(BrowserIntent.TogglePortalLookup(it)) }
+                        )
+                        HorizontalDivider(color = Color(0xFFF2F2F2))
+                    }
                     SettingsToggleRow(
                         title = "Strip Tracking Parameters",
                         subtitle = "Removes tracking query keys such as utm_*, fbclid, gclid, and si.",
@@ -128,8 +140,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                onIntent(BrowserIntent.ClearAllBrowsingData)
-                                showDataClearedSnackbar = true
+                                confirmClear = true
                             }
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -137,7 +148,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Clear Browsing Data Now", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFFD32F2F), fontFamily = FontFamily.SansSerif)
-                            Text("Immediately wipes all active cookies, cache, and history.", fontSize = 12.sp, color = Color(0xFF757575), fontFamily = FontFamily.SansSerif)
+                            Text("Clear history, cookies, cache and the download list.", fontSize = 12.sp, color = Color(0xFF757575), fontFamily = FontFamily.SansSerif)
                         }
                         Text("🗑️", fontSize = 18.sp)
                     }
@@ -152,7 +163,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "✓ All cookies, session data, and cache cleared!",
+                        text = "Tabs closed. Browsing data cleanup requested.",
                         color = Color(0xFF2E7D32),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.SansSerif,
@@ -199,7 +210,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Sites listed here skip ad filtering, cookie blocking, and fingerprint noise so logins, signups, and verification challenges work cleanly.",
+                        text = "Peach handles sign-in redirects automatically. Sites you add here skip ad and fingerprint protection. Your cookie settings still apply.",
                         fontSize = 12.sp,
                         color = Color(0xFF757575),
                         fontFamily = FontFamily.SansSerif
@@ -274,6 +285,16 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                SettingsToggleRow(
+                    title = "Focus mode",
+                    subtitle = "Hide shortcuts and the floating media button. Active timers stay visible.",
+                    checked = isFocusMode,
+                    onCheckedChange = { onIntent(BrowserIntent.ToggleFocusMode(it)) }
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+
             // Section 3: Playback
             Text(
                 text = "Media Playback",
@@ -291,8 +312,8 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 SettingsToggleRow(
-                    title = "Background Video Playback",
-                    subtitle = "Keep playing audio and video from YouTube and media sites when switching apps or locking screen.",
+                    title = "Background playback",
+                    subtitle = "Keep playing media when you switch apps or lock your screen. Some sites limit playback.",
                     checked = isBackgroundPlayEnabled,
                     onCheckedChange = { onIntent(BrowserIntent.ToggleBackgroundPlay(it)) }
                 )
@@ -404,7 +425,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Local-only filtering, RAM-only sensors, and fresh sessions.",
+                            text = "How Peach handles your information and how to clear it.",
                             fontSize = 12.sp,
                             color = PeachColors.Muted,
                             fontFamily = FontFamily.SansSerif
@@ -422,6 +443,22 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(32.dp))
+        }
+
+        if (confirmClear) {
+            AlertDialog(
+                onDismissRequest = { confirmClear = false },
+                title = { Text("Clear browsing data?") },
+                text = { Text("This closes all tabs and clears history, cookies, cache, site overrides and download records. Bookmarks, shortcuts and downloaded files stay on your device.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClear = false
+                        onIntent(BrowserIntent.ClearAllBrowsingData)
+                        showDataClearedSnackbar = true
+                    }) { Text("Clear data") }
+                },
+                dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+            )
         }
 
         if (showPrivacyPolicyDialog) {
@@ -445,24 +482,50 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         PrivacyPolicySection(
-                            heading = "No Ads, Analytics, or AI",
-                            body = "Peach Browser bundles zero ad networks, analytics SDKs, crash telemetry, or AI assistants. Search queries go directly to your chosen search engine."
+                            heading = "About Peach Browser",
+                            body = "Peach Browser for Android is developed by mohitantil. No Peach account is required. Peach includes no developer-served ads, advertising SDK, analytics SDK or publisher-operated history service. Peach does not sell browsing data."
                         )
                         PrivacyPolicySection(
-                            heading = "Local-Only Filtering",
-                            body = "Ad and tracker blocking, third-party cookie blocking, tracking parameter stripping, and per-session fingerprint protection run strictly on your device."
+                            heading = "Browsing and search",
+                            body = "Sites and your chosen search provider receive requests including your IP address, browser details, search terms, cookies and information you submit. Their own policies apply. Peach upgrades HTTP links to HTTPS. Some sites may be unavailable. Android System WebView and its Safe Browsing provider may perform security checks."
                         )
                         PrivacyPolicySection(
-                            heading = "Fresh-Session Isolation",
-                            body = "With Clear Session on Exit enabled (default), Chromium profile caches, cookies, and WebStorage are cleared on startup, exit, and task removal. Android cloud backups are disabled."
+                            heading = "Privacy Shield",
+                            body = "Peach filters known ads and trackers on your device. Sign-in redirects use the browser’s normal first-party cookies. Sign-in detection and compatibility exceptions cannot enable third-party cookies. Your shield settings control them. Private mode always blocks third-party cookies. Private browsing does not hide your activity from sites or your network."
+                        )
+                        if (portalLookupEnabled != null) {
+                            PrivacyPolicySection(
+                                heading = "Exam portal lookalikes",
+                                body = "Peach compares addresses with selected Indian exam portals on your device. By default, if a lookalike address also resembles a sign-in or registration page, Peach asks DuckDuckGo about the exam authority. DuckDuckGo receives a fixed agency name and your IP address. Peach sends no visited address, cookies or form data with this check. A match cannot prove a site is safe. Private tabs skip the lookup. You can turn it off in Settings."
+                            )
+                        }
+                        PrivacyPolicySection(
+                            heading = "Clear Session on Exit",
+                            body = "This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of cookies, site storage, cache, form data and saved HTTP credentials. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled."
                         )
                         PrivacyPolicySection(
-                            heading = "RAM-Only Camera & Microphone",
-                            body = "Sensor access is requested only on demand, held strictly in RAM, and revoked when navigating away, closing the tab, or backgrounding. On Android 13+ (API 33+), OS grants are scheduled for revocation on process kill via revokeSelfPermissionsOnKill (on Android 11–12 / API 30–32, OS grants are managed in system settings while in-app RAM revocation still prompts each session)."
+                            heading = "Private browsing",
+                            body = "Changing modes closes tabs, stops playback and clears site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device."
                         )
                         PrivacyPolicySection(
-                            heading = "Policy Document (PRIVACY_POLICY.md)",
-                            body = "https://github.com/mohitantil/Peach_Browser"
+                            heading = "Saved records and deletion",
+                            body = "With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Downloads and sharing",
+                            body = "Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Camera and microphone",
+                            body = "Secure sites need your approval and Android permission. Approved sites can transmit captured audio or video. SessionPermissionManager holds site grants in memory and clears them on navigation, tab closure or leaving the foreground. On Android 13 and later (API 33+), Peach uses revokeSelfPermissionsOnKill to request revocation when its process ends. Android can retain permissions until then. You can revoke access in Android Settings."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Playback and notifications",
+                            body = "Background playback uses a foreground service and may keep the CPU awake. Media controls can show the title and artist outside private mode. Android can show notices for playback, downloads and sensor access. Stop playback in the controls or turn off background playback in Settings."
+                        )
+                        PrivacyPolicySection(
+                            heading = "Privacy questions",
+                            body = "Use the Peach Browser project at github.com/mohitantil/Peach_Browser for general questions. Do not post private links, passwords or browsing history publicly."
                         )
                     }
                 },
@@ -537,6 +600,7 @@ fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

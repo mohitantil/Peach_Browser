@@ -3,8 +3,15 @@ package com.example.peachbrowser.webview
 import androidx.compose.runtime.*
 import com.example.peachbrowser.util.UrlSanitizer
 
+class PageFinder(
+    val search: (String, (Int, Int) -> Unit) -> Unit,
+    val next: (Boolean) -> Unit,
+    val clear: () -> Unit
+)
+
 @Stable
 class PeachWebViewController {
+    var pageFinder by mutableStateOf<PageFinder?>(null)
     var goBackAction: (() -> Unit)? = null
     var goForwardAction: (() -> Unit)? = null
     var reloadAction: (() -> Unit)? = null
@@ -55,10 +62,11 @@ class PeachWebViewController {
         val trimmed = url.trim()
         if (trimmed.isBlank() || UrlSanitizer.isUnsafeScheme(trimmed)) return
         val target = if (UrlSanitizer.hasExplicitSafeScheme(trimmed)) trimmed else "https://$trimmed"
-        loadUrlAction?.invoke(target)
+        if (UrlSanitizer.isWebUrl(target) || target == "about:blank") loadUrlAction?.invoke(target)
     }
 
     fun reset() {
+        pageFinder = null
         goBackAction = null
         goForwardAction = null
         reloadAction = null

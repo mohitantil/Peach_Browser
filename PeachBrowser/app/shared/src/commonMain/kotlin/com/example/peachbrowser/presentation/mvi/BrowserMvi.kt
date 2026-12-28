@@ -3,11 +3,10 @@ package com.example.peachbrowser.presentation.mvi
 import com.example.peachbrowser.domain.model.Tab
 import kotlinx.serialization.Serializable
 
-/**
- * Identity, SSO, and verification origins exempted by default so login/signup flows work reliably.
- * Users can add or remove any domain from Settings or the Shield sheet.
- */
-val DEFAULT_SITE_EXCEPTIONS = setOf(
+// Compatibility exceptions are user decisions. Recognising a provider must never add one.
+val DEFAULT_SITE_EXCEPTIONS = emptySet<String>()
+
+internal val LEGACY_SITE_EXCEPTIONS = setOf(
     "accounts.google.com",
     "appleid.apple.com",
     "login.microsoftonline.com",
@@ -103,7 +102,7 @@ sealed interface BrowserIntent {
     object GoHome : BrowserIntent
     object ResetToCleanSession : BrowserIntent
     data class UrlChanged(val url: String) : BrowserIntent
-    data class PageLoaded(val url: String, val title: String) : BrowserIntent
+    data class PageLoaded(val url: String, val title: String, val isSignInContinuation: Boolean = false) : BrowserIntent
     data class UpdatePageContent(val content: String) : BrowserIntent
     data class AddTab(val url: String = "", val parentTabId: String? = null) : BrowserIntent
     data class SwitchTab(val tabId: String) : BrowserIntent
@@ -117,11 +116,13 @@ sealed interface BrowserIntent {
         val url: String,
         val title: String
     ) : BrowserIntent
+    data class ToggleFocusMode(val enabled: Boolean) : BrowserIntent
     data class ToggleBackgroundPlay(val enabled: Boolean) : BrowserIntent
     data class ToggleAdBlock(val enabled: Boolean) : BrowserIntent
     data class TogglePrivateMode(val enabled: Boolean) : BrowserIntent
     data class ToggleClearSessionOnExit(val enabled: Boolean) : BrowserIntent
     data class ToggleTrackingProtection(val enabled: Boolean) : BrowserIntent
+    data class TogglePortalLookup(val enabled: Boolean) : BrowserIntent
     data class ToggleFarbling(val enabled: Boolean) : BrowserIntent
     data class ToggleDeAmp(val enabled: Boolean) : BrowserIntent
     data class SetSearchEngine(val engine: String) : BrowserIntent
@@ -170,6 +171,7 @@ sealed interface BrowserIntent {
         val localUri: String? = null
     ) : BrowserIntent
     data class RemoveDownloadItem(val id: Long, val deleteFromStorage: Boolean = false) : BrowserIntent
+    object DismissDownloadRemovalError : BrowserIntent
     object ClearSessionDownloads : BrowserIntent
     object SyncDownloadsWithStorage : BrowserIntent
 }
@@ -178,11 +180,13 @@ data class BrowserState(
     val tabs: List<Tab> = listOf(Tab(id = "tab_1")),
     val activeTabId: String = "tab_1",
     val tabBackStack: List<String> = listOf("tab_1"),
+    val isFocusMode: Boolean = false,
     val isBackgroundPlayEnabled: Boolean = true,
     val isAdBlockEnabled: Boolean = true,
     val isPrivateMode: Boolean = false,
     val isClearSessionOnExitEnabled: Boolean = true,
     val isTrackingProtectionEnabled: Boolean = true,
+    val isPortalLookupEnabled: Boolean = true,
     val isFarblingEnabled: Boolean = true,
     val isDeAmpEnabled: Boolean = true,
     val searchEngine: String = "DuckDuckGo",
@@ -194,6 +198,7 @@ data class BrowserState(
     val sleepTimer: SleepTimerState = SleepTimerState(),
     val sessionDownloads: List<DownloadItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
+    val downloadRemovalFailed: Boolean = false,
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
     val blockedCountsByHost: Map<String, Int> = emptyMap(),

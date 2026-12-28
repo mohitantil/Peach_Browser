@@ -154,6 +154,7 @@ class PrivacyShieldAndSessionJUnit5Test {
             vm.processIntent(BrowserIntent.ToggleAdBlock(false))
             assertFalse(vm.state.value.isAdBlockEnabled)
             assertTrue(vm.state.value.isTrackingProtectionEnabled)
+            vm.processIntent(BrowserIntent.AddSiteException("accounts.google.com"))
             assertTrue(vm.state.value.siteExceptions.contains("accounts.google.com"))
 
             vm.processIntent(BrowserIntent.EnableSiteShields("accounts.google.com"))
@@ -164,6 +165,49 @@ class PrivacyShieldAndSessionJUnit5Test {
                 override != null && override.shieldsUp && override.blockTrackersAndAds,
                 "Expected EnableSiteShields to create an active per-site override when global Privacy Shield (isAdBlockEnabled) is false, even while isTrackingProtectionEnabled is true; got override=$override"
             )
+        }
+
+        @Test
+        fun portalPreferencePersistsAndCallbackSecretsStayOutOfHistory() {
+            val (vm, db) = createViewModel()
+            vm.processIntent(BrowserIntent.TogglePortalLookup(false))
+            vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(false))
+            for (path in listOf("CandidateLogin.aspx", "signup", "verifyotp", "home#access_token=a", "finish?SAMLResponse=a")) {
+                vm.processIntent(BrowserIntent.PageLoaded("https://example.org/$path", "Private"))
+            }
+            val (again, _) = createViewModel(db)
+            assertFalse(again.state.value.isPortalLookupEnabled)
+            assertTrue(again.state.value.history.isEmpty())
+            assertTrue(db.historyQueries.getAllHistory().executeAsList().isEmpty())
+        }
+
+        @Test
+        fun opaqueSignInContinuationUpdatesTheTabWithoutSavingAVisit() {
+            val (vm, db) = createViewModel()
+            val step = "https://portal.example/finish?si=opaque"
+            for (clearOnExit in listOf(true, false)) {
+                vm.processIntent(BrowserIntent.ToggleClearSessionOnExit(clearOnExit))
+                vm.processIntent(BrowserIntent.PageLoaded(step, "Return", isSignInContinuation = true))
+                assertEquals(step, vm.state.value.currentUrl)
+                assertTrue(vm.state.value.history.isEmpty())
+                assertTrue(db.historyQueries.getAllHistory().executeAsList().isEmpty())
+            }
+            val next = "https://portal.example/news"
+            vm.processIntent(BrowserIntent.PageLoaded(next, "News"))
+            assertEquals(listOf(next), db.historyQueries.getAllHistory().executeAsList().map { it.url })
+        }
+
+        @Test
+        fun migrateOldProviderExemptionsOnceAndRetainExplicitChoices() {
+            val (_, db) = createViewModel()
+            db.settingsQueries.setSetting("site_exceptions", "accounts.google.com,custom.example,okta.com")
+            val (vm, _) = createViewModel(db)
+            assertEquals(setOf("custom.example"), vm.state.value.siteExceptions)
+            vm.processIntent(BrowserIntent.AddSiteException("okta.com"))
+            val (again, _) = createViewModel(db)
+            assertEquals(setOf("custom.example", "okta.com"), again.state.value.siteExceptions)
+            again.processIntent(BrowserIntent.ResetDefaultSiteExceptions)
+            assertTrue(createViewModel(db).first.state.value.siteExceptions.isEmpty())
         }
 
         @Test
