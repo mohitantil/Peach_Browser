@@ -54,6 +54,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.Navigation
+import androidx.webkit.NavigationListener
 import androidx.webkit.WebViewFeature
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
@@ -200,7 +203,7 @@ actual fun PeachWebView(
     }
     val documentScript = remember(context) {
         listOf(
-            MEDIA_STREAM_TRACKER_SCRIPT, mediaChannel, privacyScripts,
+            MEDIA_STREAM_TRACKER_SCRIPT, mediaChannel, privacyScripts, HOLD_DOWNLOADS,
             backgroundScript, mediaDetectorScript
         ).joinToString("\n;\n")
     }
@@ -320,7 +323,13 @@ actual fun PeachWebView(
         updateConsentState()
     }
 
-    key(tabId, poolResetVersion) {
+    val pageFiles = remember(tabId) { PageFiles() }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (browserViewModel.state.value.activeTabId != tabId) pageFiles.cancel()
+        pageFiles.receive(context, it)
+    }
+    val profile = SiteProfiles.resolve(tabId, url, browserState)
+    key(tabId, poolResetVersion, profile) {
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
@@ -329,8 +338,11 @@ actual fun PeachWebView(
             AdBlocker.globalSiteShieldOverrides = browserState.siteShieldOverrides
             AdBlocker.ensureServiceWorkerHooked()
 
+            AndroidTabWebViewPool.get(tabId)?.let {
+                if (it.profileName != profile) AndroidTabWebViewPool.remove(tabId)
+            }
             AndroidTabWebViewPool.getOrCreate(tabId, ctx) { c ->
-                PeachNativeWebView(c).apply {
+                PeachNativeWebView(c, profile).apply {
                     cancelPendingSensors = ::cancelSensorRequests
                     onPermissionRequestHandler = handlePermissionRequest
                     onPermissionRequestCanceledHandler = handlePermissionRequestCanceled
@@ -360,8 +372,12 @@ actual fun PeachWebView(
                             browserViewModel.state.value.activeTabId != tabId
                         ) return@setDownloadListener
                         val page = this.url
+                        val sameOrigin = sameDownloadOrigin(page, downloadUrl)
+                        val blob = downloadUrl.startsWith("blob:")
                         val source = when {
-                            downloadUrl.startsWith("data:image/") -> "this page"
+                            blob && sameOrigin -> UrlSanitizer.extractRawHost(page.orEmpty())
+                            downloadUrl.startsWith("data:image/") ||
+                                downloadUrl.substringBefore(',').substringBefore(';').equals("data:application/pdf", true) -> "this page"
                             downloadUrl.startsWith("https://", true) && UrlSanitizer.isWebUrl(downloadUrl) ->
                                 UrlSanitizer.extractRawHost(downloadUrl)
                             else -> {
@@ -374,7 +390,11 @@ actual fun PeachWebView(
                             .setMessage("Files from $source remain on this device after you close private browsing.")
                             .setPositiveButton("Download") { _, _ ->
                                 if (isAttachedToWindow && this.url == page && browserViewModel.state.value.activeTabId == tabId) {
-                                    enqueuePeachDownload(host, downloadUrl, userAgent, contentDisposition, mimetype, browserViewModel)
+                                    if (blob || (sameOrigin && !cookies.getCookie(downloadUrl).isNullOrEmpty())) {
+                                        savePageFile(downloadUrl, contentDisposition, mimetype, browserViewModel)
+                                    } else {
+                                        enqueuePeachDownload(host, downloadUrl, userAgent, contentDisposition, mimetype, browserViewModel)
+                                    }
                                 }
                             }
                             .setNegativeButton("Cancel", null)
@@ -401,10 +421,10 @@ actual fun PeachWebView(
                         setSupportZoom(true)
                         builtInZoomControls = true
                         displayZoomControls = false
-                        textZoom = 100
+                        textZoom = browserState.textZoom
                         layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
-                        // Preserve WebView's native identity across redirects.
                     }
+                    applyDisplay(browserState, initial = true)
 
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
                         try {
@@ -424,7 +444,7 @@ actual fun PeachWebView(
                         val forward = canGoForward()
                         if (!address.isNullOrBlank()) lastLoadedUrl = address
                         browserViewModel.processIntent(
-                            BrowserIntent.UpdateTabNavState(tabId, back, forward, address.orEmpty(), pageTitle.orEmpty())
+                            BrowserIntent.UpdateTabNavState(tabId, back, forward, address.orEmpty(), pageTitle.orEmpty(), signInJourney.isSignInContinuation)
                         )
                         activeController()?.let { current ->
                             current.canGoBack = back
@@ -432,6 +452,17 @@ actual fun PeachWebView(
                             if (!address.isNullOrBlank()) current.currentUrl = address
                             if (pageTitle != null) current.currentTitle = pageTitle
                         }
+                    }
+
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) {
+                        WebViewCompat.addNavigationListener(this, object : NavigationListener {
+                            override fun onNavigationCompleted(navigation: Navigation) {
+                                if (navigation.didCommit() && navigation.isSameDocument &&
+                                    navigation.url == this@apply.url) {
+                                    publishNavigation(navigation.url, title)
+                                }
+                            }
+                        })
                     }
 
                     webViewClient = object : WebViewClient() {
@@ -442,10 +473,13 @@ actual fun PeachWebView(
                         override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                             super.onPageStarted(view, pageUrl, favicon)
                             if (AndroidTabWebViewPool.get(tabId) !== view) return
+                            recovery = null
                             onDocumentStart(pageUrl.orEmpty(), documentScript)
                             userInteracted = false
                             AndroidTabWebViewPool.stopTabMediaStreams(tabId)
                             SessionPermissionManager.clearTabPermissions(tabId)
+                            pageDownload?.cancel()
+                            this@apply.pageFiles?.cancel()
                             downloadDialog?.dismiss()
                             cancelPendingSensors?.invoke()
                             publishNavigation(pageUrl, "")
@@ -462,6 +496,7 @@ actual fun PeachWebView(
                         override fun onPageFinished(view: WebView?, pageUrl: String?) {
                             super.onPageFinished(view, pageUrl)
                             if (AndroidTabWebViewPool.get(tabId) !== view) return
+                            rememberBackHistory(pageUrl)
                             val pageHost = UrlSanitizer.extractHost(pageUrl.orEmpty())
                             redirectCountByOrigin.remove(pageHost)
                             val pageTitle = view?.title.orEmpty()
@@ -533,7 +568,7 @@ actual fun PeachWebView(
                             detail: RenderProcessGoneDetail?
                         ): Boolean {
                             if (AndroidTabWebViewPool.get(tabId) === view) {
-                                AndroidTabWebViewPool.reloadOrResetTabs(setOf(tabId))
+                                AndroidTabWebViewPool.rendererLost(tabId)
                             }
                             return true
                         }
@@ -567,10 +602,16 @@ actual fun PeachWebView(
                                 val host = UrlSanitizer.extractHost(httpsUrl)
                                 val preserve = signInJourney.preserveNavigation(httpsUrl, gesture, isRedirect)
                                 val redirects = redirectCountByOrigin.getOrDefault(host, 0)
-                                val filter = !preserve && isShieldActiveForHost(host) && redirects < 2
+                                val filter = !preserve && blocksTrackers(host) && redirects < 2
                                 val target = UrlSanitizer.navigationTarget(
                                     httpsUrl, filter && isDeAmpEnabled, filter && isTrackingProtectionEnabled
                                 ) ?: return true
+                                if (SiteProfiles.resolve(tabId, target, browserViewModel.state.value) != profileName) {
+                                    browserViewModel.processIntent(BrowserIntent.UpdateTabNavState(
+                                        tabId, false, false, target, "", preserve
+                                    ))
+                                    return true
+                                }
                                 restrictBeforeNavigation(target)
                                 if (target == reqUrl) return false
                                 if (target != httpsUrl) redirectCountByOrigin[host] = redirects + 1
@@ -596,6 +637,18 @@ actual fun PeachWebView(
                     }
 
                     webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(
+                            webView: WebView, callback: android.webkit.ValueCallback<Array<Uri>>,
+                            params: FileChooserParams
+                        ): Boolean {
+                            val launch = launchPicker
+                            val files = this@apply.pageFiles
+                            if (launch == null || files == null || activeController() == null ||
+                                !isAttachedToWindow || AppBackgroundTracker.isBackgrounded) return false
+                            files.open(params, callback, launch)
+                            return true
+                        }
+
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             super.onProgressChanged(view, newProgress)
                             activeController()?.progress = newProgress / 100f
@@ -675,7 +728,7 @@ actual fun PeachWebView(
 
                             (view as? PeachNativeWebView)?.dismissOAuthPopupIfShowing()
 
-                            val popupWebView = PeachNativeWebView(act).apply {
+                            val popupWebView = PeachNativeWebView(act, profileName).apply {
                                 updatePrivacy(browserViewModel.state.value)
                                 isBackgroundPlayActive = false
                                 layoutParams = ViewGroup.LayoutParams(
@@ -886,8 +939,10 @@ actual fun PeachWebView(
                         lastLoadedUrl = startUrl
                         val initialHost = UrlSanitizer.extractHost(startUrl)
                         applyDocumentPolicy(initialHost)
-                        val headers = privacyHeadersForHost(initialHost)
-                        if (headers.isNotEmpty()) loadUrl(startUrl, headers) else loadUrl(startUrl)
+                        if (!AndroidTabWebViewPool.restoreHistory(tabId, startUrl, this)) {
+                            val headers = privacyHeadersForHost(initialHost)
+                            if (headers.isNotEmpty()) loadUrl(startUrl, headers) else loadUrl(startUrl)
+                        }
                     }
                 }
             }
@@ -904,6 +959,10 @@ actual fun PeachWebView(
                 controller.canGoForward = webView.canGoForward()
             }
             webView.onLongPressTarget = { target, image -> pressedTarget = target to image }
+            webView.pageFiles = pageFiles
+            webView.launchPicker = { picker.launch(it) }
+            controller?.printPage = activity?.let { owner -> { webView.printDocument(owner) } }
+            webView.applyDisplay(browserState)
             webView.cancelPendingSensors = ::cancelSensorRequests
             webView.onPermissionRequestHandler = handlePermissionRequest
             webView.onPermissionRequestCanceledHandler = handlePermissionRequestCanceled
@@ -956,6 +1015,7 @@ actual fun PeachWebView(
                 if (AndroidTabWebViewPool.get(tabId) !== webView || browserViewModel.state.value.activeTabId != tabId) {
                     return@load
                 }
+                if (SiteProfiles.resolve(tabId, newUrl, browserViewModel.state.value) != webView.profileName) return@load
                 webView.lastLoadedUrl = newUrl
                 val targetHost = UrlSanitizer.extractHost(newUrl)
                 webView.signInJourney.reset()
@@ -1111,10 +1171,15 @@ actual fun PeachWebView(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            pageFiles.cancel()
+            controller?.printPage = null
             AndroidTabWebViewPool.get(tabId)?.hideCustomViewIfShowing()
             AndroidTabWebViewPool.get(tabId)?.dismissOAuthPopupIfShowing()
             cancelSensorRequests()
             AndroidTabWebViewPool.get(tabId)?.apply {
+                pageDownload?.cancel()
+                this.pageFiles = null
+                launchPicker = null
                 boundController = null
                 onFullscreenChanged = null
                 downloadDialog?.dismiss()

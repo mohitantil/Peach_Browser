@@ -178,6 +178,12 @@ actual fun deleteDownloadedFileFromStorage(item: DownloadItem): Boolean {
             // file. Without the manager's row, let the user verify the file in Downloads.
             dm.remove(item.id) > 0
         } else {
+            val uri = item.localUri?.let(Uri::parse)
+            val downloadsUri = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            if (uri != null && uri.lastPathSegment?.toLongOrNull() != null &&
+                uri == Uri.withAppendedPath(downloadsUri, uri.lastPathSegment)) {
+                return ctx.contentResolver.delete(uri, null, null) == 1
+            }
             val file = File(item.filePath ?: return false)
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             file.isFile && file.canonicalFile == File(downloads.canonicalFile, item.fileName) &&

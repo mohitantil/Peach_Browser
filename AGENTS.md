@@ -1,5 +1,11 @@
 # Central Agent Memory: Peach Browser
 
+## Active work on 2026-12-29
+
+The eight browser upgrades, address-bar site shield, isolated Android login profiles and AndroidX WebKit 1.18.0 are implemented. Debug and test APKs built successfully. The shield distinguishes browser defaults from explicit host lifetimes. A two-process check confirmed that manually remembered cookies and local storage survive a restart. See [PeachBrowser/CONTINUATION.md](PeachBrowser/CONTINUATION.md) for test results, verification steps and platform limits. Instrumentation clears the app session, so use only the verified PeachChecks emulator.
+
+Resume on `feature/adaptive-signin-privacy`, based on commits `95b0c1e` and `6576879`. Keep the existing untracked `PeachBrowser/Peach-Play-5.2.1/` exports separate. Read [the current implementation checklist](PeachBrowser/CONTINUATION.md) and inspect the working tree before resuming. The checklist supersedes older descriptions of the current app.
+
 ## Project Architecture & Tech Stack
 - **Framework**: Kotlin Multiplatform (KMP) 2.4.20 + Compose Multiplatform 1.12.1
 - **Targets**: Android (`:app:androidApp`), iOS (`:app:iosApp`), Desktop (`:app:desktopApp`), Shared (`:app:shared`), Server (`:server`)

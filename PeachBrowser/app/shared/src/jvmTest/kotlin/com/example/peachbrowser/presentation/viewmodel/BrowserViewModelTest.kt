@@ -3,6 +3,11 @@ package com.example.peachbrowser.presentation.viewmodel
 import com.example.peachbrowser.data.db.DriverFactory
 import com.example.peachbrowser.db.PeachDatabase
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
+import com.example.peachbrowser.presentation.mvi.BrowserTheme
+import com.example.peachbrowser.presentation.mvi.LoginLifetime
+import com.example.peachbrowser.presentation.mvi.localSuggestions
+import com.example.peachbrowser.presentation.mvi.BookmarkEntry
+import com.example.peachbrowser.domain.model.Tab
 import com.example.peachbrowser.presentation.mvi.DownloadItem
 import com.example.peachbrowser.presentation.mvi.SiteShieldConfig
 import com.example.peachbrowser.presentation.mvi.SleepTimerAction
@@ -36,6 +41,75 @@ class BrowserViewModelTest {
             overrideScope = newScope()
         )
         return vm to db
+    }
+
+    @Test
+    fun displayPreferencesPersistButClosedPagesDoNot() {
+        val (vm, db) = createViewModel()
+        vm.processIntent(BrowserIntent.SetBrowserTheme(BrowserTheme.AMOLED))
+        vm.processIntent(BrowserIntent.SetTextZoom(230))
+        vm.processIntent(BrowserIntent.LoadUrl("https://example.org/article"))
+        val original = vm.state.value.activeTabId
+        vm.processIntent(BrowserIntent.SetDesktopSite(true))
+        vm.processIntent(BrowserIntent.CloseCurrentTab)
+        assertTrue(vm.state.value.currentUrl.isEmpty())
+        val restored = createViewModel(db).first.state.value
+        assertEquals(BrowserTheme.AMOLED, restored.theme)
+        assertEquals(200, restored.textZoom)
+        assertTrue(restored.closedTabs.isEmpty())
+        vm.processIntent(BrowserIntent.ReopenClosedTab)
+        assertNotEquals(original, vm.state.value.activeTabId)
+        assertTrue(vm.state.value.currentTab!!.desktopSite)
+        assertEquals("https://example.org/article", vm.state.value.currentUrl)
+        assertTrue(vm.state.value.closedTabs.isEmpty())
+    }
+
+    @Test
+    fun privateAndVerificationPagesAreExcludedFromRecovery() {
+        val (vm, _) = createViewModel()
+        repeat(12) {
+            vm.processIntent(BrowserIntent.AddTab("https://example.org/page$it"))
+            vm.processIntent(BrowserIntent.CloseCurrentTab)
+        }
+        assertEquals(10, vm.state.value.closedTabs.size)
+        vm.processIntent(BrowserIntent.AddTab("https://example.org/login"))
+        vm.processIntent(BrowserIntent.CloseCurrentTab)
+        vm.processIntent(BrowserIntent.ReopenClosedTab)
+        assertEquals("https://example.org/page11", vm.state.value.currentUrl)
+        vm.processIntent(BrowserIntent.TogglePrivateMode(true))
+        vm.processIntent(BrowserIntent.AddTab("https://example.org/private"))
+        vm.processIntent(BrowserIntent.CloseCurrentTab)
+        assertTrue(vm.state.value.closedTabs.isEmpty())
+    }
+
+    @Test
+    fun suggestionsPreferTabsAndNeverExposePrivateOrSignInPages() {
+        val url = "https://example.org/read"
+        val tabs = listOf(Tab("here", url = "https://example.org/home"), Tab("other", url = url),
+            Tab("auth", url = "https://example.org/login"), Tab("redirect", url = "$url/2", signInContinuation = true))
+        val bookmarks = listOf(BookmarkEntry(1L, url, "Example", 0L), BookmarkEntry(2L, "$url/3", "Other", 0L))
+        assertEquals(listOf(BrowserIntent.SwitchTab("other"), BrowserIntent.LoadUrl("$url/3")),
+            localSuggestions("Example", tabs, "here", bookmarks, false).map { it.action })
+        assertTrue(localSuggestions("Example", tabs, "here", bookmarks, true).isEmpty())
+        assertTrue(localSuggestions("", tabs, "here", bookmarks, false).isEmpty())
+    }
+
+    @Test
+    fun independentShieldSettingsAndExactHostLifetimePersistAndClear() {
+        val (vm, db) = createViewModel()
+        val host = "www.example.org"
+        vm.processIntent(BrowserIntent.SetLoginLifetime(host, LoginLifetime.MANUAL))
+        vm.processIntent(BrowserIntent.ToggleSiteShield(host, SiteShieldConfig(blockTrackers = false)))
+        val reopened = createViewModel(db).first
+        assertEquals(mapOf(host to LoginLifetime.MANUAL), reopened.state.value.loginLifetimes)
+        val override = reopened.state.value.siteShieldOverrides.getValue("example.org")
+        assertTrue(override.blockAds)
+        assertFalse(override.blockTrackers)
+        reopened.processIntent(BrowserIntent.TogglePrivateMode(true))
+        reopened.processIntent(BrowserIntent.SetLoginLifetime(host, LoginLifetime.TAB))
+        assertEquals(LoginLifetime.MANUAL, reopened.state.value.loginLifetimes[host])
+        reopened.processIntent(BrowserIntent.ClearAllBrowsingData)
+        assertTrue(createViewModel(db).first.state.value.loginLifetimes.isEmpty())
     }
 
     @Test
@@ -351,6 +425,26 @@ class BrowserViewModelTest {
         assertTrue(vm.state.value.siteShieldOverrides.containsKey("example.com"))
         vm.processIntent(BrowserIntent.ClearSiteShieldOverride("example.com"))
         assertFalse(vm.state.value.siteShieldOverrides.containsKey("example.com"))
+    }
+
+    @Test
+    fun subdomainCanEnableShieldsWithoutChangingItsParent() {
+        val (vm, db) = createViewModel()
+        val parent = "example.org"
+        val child = "news.$parent"
+        val disabled = SiteShieldConfig(shieldsUp = false)
+        vm.processIntent(BrowserIntent.ToggleSiteShield(parent, disabled))
+        vm.processIntent(BrowserIntent.EnableSiteShields(child))
+        assertTrue(vm.state.value.siteShieldOverrides.getValue(child).shieldsUp)
+        vm.processIntent(BrowserIntent.ToggleSiteShield(child, disabled))
+        vm.processIntent(BrowserIntent.EnableSiteShields(child))
+        val reopened = createViewModel(db).first
+        assertTrue(reopened.state.value.siteShieldOverrides.getValue(child).shieldsUp)
+        assertEquals(disabled, reopened.state.value.siteShieldOverrides.getValue(parent))
+        reopened.processIntent(BrowserIntent.LoadUrl("https://$child/page?utm_source=feed"))
+        assertEquals("https://$child/page", reopened.state.value.currentUrl)
+        reopened.processIntent(BrowserIntent.LoadUrl("https://other.$parent/page?utm_source=feed"))
+        assertEquals("https://other.$parent/page?utm_source=feed", reopened.state.value.currentUrl)
     }
 
     @Test

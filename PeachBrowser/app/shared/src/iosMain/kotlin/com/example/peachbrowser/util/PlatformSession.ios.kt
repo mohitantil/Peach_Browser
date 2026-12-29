@@ -19,6 +19,10 @@ actual fun clearBrowserSession() {
     }
 }
 
+// WKWebView uses the existing nonpersistent session store.
+actual fun clearLoginProfiles(host: String?) = Unit
+actual fun supportsLoginProfiles() = false
+
 actual fun stopPlatformMediaService() {
     com.example.peachbrowser.webview.IosTabWebViewPool.pauseAll()
 }

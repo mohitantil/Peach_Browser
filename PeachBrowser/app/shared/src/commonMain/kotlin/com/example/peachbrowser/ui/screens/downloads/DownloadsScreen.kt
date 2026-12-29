@@ -13,7 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import com.example.peachbrowser.ui.theme.PeachColors
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,25 +80,25 @@ fun DownloadsScreen(
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 19.sp,
-                            color = Color(0xFF1E1E2E)
+                            color = PeachColors.Ink
                         )
                         Text(
                             if (sessionOnly) "New records clear on exit" else "30-day download history",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 11.sp,
-                            color = Color(0xFF7E57C2)
+                            color = PeachColors.Accent
                         )
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Text("←", fontSize = 22.sp, color = Color(0xFF7E57C2), fontWeight = FontWeight.Bold)
+                        Text("←", fontSize = 22.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFF2EDFA),
+                        color = PeachColors.AccentSoft,
                         modifier = Modifier
                             .padding(end = 12.dp)
                             .clip(RoundedCornerShape(16.dp))
@@ -115,15 +115,15 @@ fun DownloadsScreen(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = Color(0xFF7E57C2)
+                                color = PeachColors.Accent
                             )
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PeachColors.Surface)
             )
         },
-        containerColor = Color(0xFFFAFAFA)
+        containerColor = PeachColors.Background
     ) { padding ->
         Column(
             modifier = Modifier
@@ -147,8 +147,8 @@ fun DownloadsScreen(
                     val isSelected = selectedTab == idx
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = if (isSelected) Color(0xFF7E57C2) else Color.White,
-                        border = BorderStroke(1.dp, if (isSelected) Color(0xFF7E57C2) else Color(0xFFE0E0E0)),
+                        color = if (isSelected) PeachColors.Accent else PeachColors.Surface,
+                        border = BorderStroke(1.dp, if (isSelected) PeachColors.Accent else PeachColors.Border),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(20.dp))
@@ -163,7 +163,7 @@ fun DownloadsScreen(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 11.sp,
-                                color = if (isSelected) Color.White else Color(0xFF555555),
+                                color = if (isSelected) PeachColors.OnAccent else PeachColors.Muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -192,7 +192,7 @@ fun DownloadsScreen(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = Color(0xFF7E57C2)
+                                color = PeachColors.Accent
                             )
                             if (sessionDownloads.isNotEmpty()) {
                                 Text(
@@ -200,7 +200,7 @@ fun DownloadsScreen(
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.sp,
-                                    color = Color(0xFF5E35B1),
+                                    color = PeachColors.Accent,
                                     modifier = Modifier.clickable {
                                         onIntent(BrowserIntent.ClearSessionDownloads)
                                     }
@@ -213,8 +213,8 @@ fun DownloadsScreen(
                         item(key = "empty_session") {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, Color(0xFFEEEEEE)),
+                                color = PeachColors.Surface,
+                                border = BorderStroke(1.dp, PeachColors.Border),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -227,7 +227,7 @@ fun DownloadsScreen(
                                         text = "No downloads in this active session yet.",
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 13.sp,
-                                        color = Color(0xFF757575)
+                                        color = PeachColors.Muted
                                     )
                                 }
                             }
@@ -262,13 +262,13 @@ fun DownloadsScreen(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = Color(0xFF7E57C2)
+                                color = PeachColors.Accent
                             )
                             Text(
                                 text = "Synced with phone storage",
                                 fontFamily = FontFamily.SansSerif,
                                 fontSize = 11.sp,
-                                color = Color(0xFF4CAF50),
+                                color = PeachColors.Safe,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -278,8 +278,8 @@ fun DownloadsScreen(
                         item(key = "empty_all_time") {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, Color(0xFFEEEEEE)),
+                                color = PeachColors.Surface,
+                                border = BorderStroke(1.dp, PeachColors.Border),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -294,7 +294,7 @@ fun DownloadsScreen(
                                         text = "No saved download records from the past 30 days",
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 13.sp,
-                                        color = Color(0xFF757575)
+                                        color = PeachColors.Muted
                                     )
                                 }
                             }
@@ -374,7 +374,7 @@ private fun DownloadCardRow(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
+        color = PeachColors.Surface,
         shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -389,7 +389,7 @@ private fun DownloadCardRow(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (item.isCompleted) Color(0xFFE8F5E9) else Color(0xFFF2EDFA),
+                color = if (item.isCompleted) PeachColors.SafeBg else PeachColors.AccentSoft,
                 modifier = Modifier.size(46.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -405,7 +405,7 @@ private fun DownloadCardRow(
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
-                    color = Color(0xFF1E1E2E),
+                    color = PeachColors.Ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -429,9 +429,9 @@ private fun DownloadCardRow(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
                     color = when {
-                        item.isFailed -> Color(0xFFD32F2F)
-                        item.isCompleted -> Color(0xFF2E7D32)
-                        else -> Color(0xFF7E57C2)
+                        item.isFailed -> PeachColors.Danger
+                        item.isCompleted -> PeachColors.Safe
+                        else -> PeachColors.Accent
                     }
                 )
 
@@ -440,21 +440,21 @@ private fun DownloadCardRow(
                     text = ageAndExpiryText,
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
-                    color = Color(0xFF757575)
+                    color = PeachColors.Muted
                 )
 
                 if (!item.isCompleted && !item.isFailed) {
                     Spacer(modifier = Modifier.height(6.dp))
                     if (item.totalBytes <= 0L) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color(0xFF7E57C2))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = PeachColors.Accent)
                     } else LinearProgressIndicator(
                         progress = { (item.progress / 100f).coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
                             .clip(RoundedCornerShape(3.dp)),
-                        color = Color(0xFF7E57C2),
-                        trackColor = Color(0xFFEDE7F6)
+                        color = PeachColors.Accent,
+                        trackColor = PeachColors.AccentSoft
                     )
                 }
             }

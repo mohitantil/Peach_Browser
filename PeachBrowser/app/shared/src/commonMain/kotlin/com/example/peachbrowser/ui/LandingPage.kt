@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import com.example.peachbrowser.domain.model.Tab
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -46,11 +48,14 @@ fun LandingPage(
         QuickLink("Wikipedia", "wikipedia.org", "🌐"),
         QuickLink("Reddit", "reddit.com", "💬")
     ),
+    tabs: List<Tab> = emptyList(),
+    activeId: String = "",
     bookmarks: List<BookmarkEntry>,
     onManageBookmarks: () -> Unit,
     onNavigate: (BrowserIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var searching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var removeLink by remember { mutableStateOf<QuickLink?>(null) }
     var showAddSiteDialog by remember { mutableStateOf(false) }
@@ -58,7 +63,12 @@ fun LandingPage(
     var newSiteUrl by remember { mutableStateOf("") }
     val showSavedSites = !isFocusMode && !isPrivateMode
 
-    val pastelColors = remember {
+    val dark = PeachColors.isDark
+    val pastelColors = remember(dark) {
+        if (dark) listOf(
+            Color(0xFF492E22), Color(0xFF46242D), Color(0xFF1E392B),
+            Color(0xFF342953), Color(0xFF15383F), Color(0xFF42351E)
+        ) else
         listOf(
             Color(0xFFFFF0E5),
             Color(0xFFFFE5E5),
@@ -72,7 +82,7 @@ fun LandingPage(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFFAFAFA))
+            .background(PeachColors.Background)
     ) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(66.dp),
@@ -102,7 +112,7 @@ fun LandingPage(
                         Column {
                             Text(
                                 text = "Peach Browser",
-                                color = Color(0xFF1E1E2E),
+                                color = PeachColors.Ink,
                                 fontSize = 26.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.SansSerif
@@ -114,7 +124,7 @@ fun LandingPage(
                                     isFocusMode -> "Focus mode"
                                     else -> com.example.peachbrowser.util.SearchEngine.fromName(searchEngine).displayName
                                 },
-                                color = Color(0xFF6C4AB6),
+                                color = PeachColors.Accent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 fontFamily = FontFamily.SansSerif
@@ -128,21 +138,22 @@ fun LandingPage(
                         onValueChange = { searchQuery = it },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { searching = it.isFocused }
                             .heightIn(min = 56.dp),
                         placeholder = {
-                            Text("Search the web or type a URL", color = Color(0xFF757575), fontFamily = FontFamily.SansSerif, fontSize = 14.sp)
+                            Text("Search the web or type a URL", color = PeachColors.Muted, fontFamily = FontFamily.SansSerif, fontSize = 14.sp)
                         },
                         leadingIcon = {
                             Text("🔍", fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
                         },
                         shape = CircleShape,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF7E57C2),
-                            unfocusedBorderColor = Color(0xFFE0E0E0),
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White,
-                            focusedTextColor = Color(0xFF1E1E2E),
-                            unfocusedTextColor = Color(0xFF1E1E2E)
+                            focusedBorderColor = PeachColors.Accent,
+                            unfocusedBorderColor = PeachColors.Border,
+                            focusedContainerColor = PeachColors.Surface,
+                            unfocusedContainerColor = PeachColors.Surface,
+                            focusedTextColor = PeachColors.Ink,
+                            unfocusedTextColor = PeachColors.Ink
                         ),
                         singleLine = true,
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(
@@ -152,13 +163,17 @@ fun LandingPage(
                         )
                     )
 
+                    if (searching) {
+                        LocalMatches(searchQuery, tabs, activeId, bookmarks, isPrivateMode, onNavigate)
+                    }
+
                     if (isPrivateMode) {
                         Text(
                             "Private tabs leave no Peach history. Saved bookmarks and files stay on this device.",
                             modifier = Modifier.padding(top = 16.dp, start = 12.dp, end = 12.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
-                            color = Color(0xFF57486F)
+                            color = PeachColors.Accent
                         )
                     }
                     if (!showSavedSites) return@Column
@@ -173,14 +188,14 @@ fun LandingPage(
                     ) {
                         Text(
                             text = "Quick Access",
-                            color = Color(0xFF1E1E2E),
+                            color = PeachColors.Ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.SansSerif
                         )
                         Text(
                             text = "+ Add Site",
-                            color = Color(0xFF7E57C2),
+                            color = PeachColors.Accent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.SansSerif,
@@ -298,14 +313,14 @@ fun LandingPage(
                             }
                             showAddSiteDialog = false
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2))
+                        colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent)
                     ) {
-                        Text("Add", color = Color.White)
+                        Text("Add", color = PeachColors.OnAccent)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showAddSiteDialog = false }) {
-                        Text("Cancel", color = Color(0xFF757575))
+                        Text("Cancel", color = PeachColors.Muted)
                     }
                 }
             )
@@ -338,7 +353,7 @@ fun QuickLinkTile(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = title,
-            color = Color(0xFF1E1E2E), // High contrast dark charcoal
+            color = PeachColors.Ink, // High contrast dark charcoal
             fontSize = 11.sp,
             fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.SemiBold,

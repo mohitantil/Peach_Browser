@@ -1,5 +1,8 @@
 package com.example.peachbrowser.util
 
+import com.example.peachbrowser.webview.SiteProfiles
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -53,12 +56,17 @@ fun clearWebViewFilesPreInit(context: Context) {
     deleteWebViewCacheDirectories(context)
 }
 
+actual fun supportsLoginProfiles() = SiteProfiles.supported
+
+actual fun clearLoginProfiles(host: String?) = SiteProfiles.forget(host)
+
 actual fun clearBrowserSession() {
     duckDuckGoLookup.clearSession()
     try {
         com.example.peachbrowser.webview.AdBlocker.resetAllCounts()
         val ctx = AndroidContextHolder.context
         val clearAction = {
+            SiteProfiles.endSession(clearOrdinary = true)
             try {
                 val cookieManager = CookieManager.getInstance()
                 cookieManager.removeAllCookies(null)
@@ -66,9 +74,9 @@ actual fun clearBrowserSession() {
                 cookieManager.flush()
             } catch (_: Exception) {}
 
-            try {
-                WebStorage.getInstance().deleteAllData()
-            } catch (_: Exception) {}
+            val clearedByProvider = WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA) &&
+                runCatching { WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) {} }.isSuccess
+            if (!clearedByProvider) runCatching { WebStorage.getInstance().deleteAllData() }
 
             if (ctx != null) {
                 try {
@@ -78,15 +86,17 @@ actual fun clearBrowserSession() {
                     }
                 } catch (_: Exception) {}
 
-                try {
-                    WebView(ctx).apply {
-                        clearCache(true)
-                        clearFormData()
-                        destroy()
-                    }
-                } catch (_: Exception) {}
-
-                deleteWebViewCacheDirectories(ctx)
+                // Once Chromium is live it owns the cache directories, including those of
+                // remembered profiles. Direct deletion races its cache index writers.
+                if (!clearedByProvider) {
+                    try {
+                        WebView(ctx).apply {
+                            clearCache(true)
+                            clearFormData()
+                            destroy()
+                        }
+                    } catch (_: Exception) {}
+                }
             }
         }
 
@@ -107,8 +117,6 @@ actual fun clearBrowserSession() {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
-            } else if (ctx != null) {
-                deleteWebViewCacheDirectories(ctx)
             }
         }
     } catch (e: Exception) {
@@ -163,6 +171,7 @@ actual fun shredSiteData(host: String) {
         if (rootHost.isBlank()) return
         com.example.peachbrowser.webview.AdBlocker.resetHostCount(rootHost)
 
+        if (SiteProfiles.clearOrdinarySite(rootHost)) return
         val domainsToExpire = UrlSanitizer.parentDomainsForShredding(host)
         val origins = linkedSetOf<String>()
         for (domain in domainsToExpire) {

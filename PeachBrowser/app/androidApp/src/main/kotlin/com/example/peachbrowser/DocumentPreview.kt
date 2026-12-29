@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
 import android.util.Base64
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -63,18 +65,28 @@ internal fun MainActivity.previewDocument(uri: Uri, type: String?) {
                 allowContentAccess = false
                 blockNetworkLoads = true
             }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-            }
-            loadData(encoded, mime, "base64")
         }
         val dialog = AlertDialog.Builder(this@previewDocument)
             .setTitle("Document preview")
             .setView(preview)
             .setPositiveButton("Close", null)
-            .setOnDismissListener { preview.destroy() }
+            .setOnDismissListener {
+                (preview.parent as? ViewGroup)?.removeView(preview)
+                preview.destroy()
+            }
             .create()
+        preview.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                dialog.dismiss()
+                Toast.makeText(this@previewDocument, "Document preview closed. Reopen the file to try again.",
+                    Toast.LENGTH_SHORT).show()
+                return true
+            }
+        }
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
+        preview.loadData(encoded, mime, "base64")
     }
 }

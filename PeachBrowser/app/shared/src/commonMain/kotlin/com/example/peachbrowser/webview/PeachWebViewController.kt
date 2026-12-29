@@ -11,6 +11,7 @@ class PageFinder(
 
 @Stable
 class PeachWebViewController {
+    var printPage by mutableStateOf<(() -> Unit)?>(null)
     var pageFinder by mutableStateOf<PageFinder?>(null)
     var goBackAction: (() -> Unit)? = null
     var goForwardAction: (() -> Unit)? = null
@@ -66,6 +67,7 @@ class PeachWebViewController {
     }
 
     fun reset() {
+        printPage = null
         pageFinder = null
         goBackAction = null
         goForwardAction = null

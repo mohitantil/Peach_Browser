@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.example.peachbrowser.ui.theme.PeachColors
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +30,7 @@ fun TabsListScreen(
     tabs: List<Tab>,
     activeTabId: String,
     onSelectTab: (tabId: String, url: String) -> Unit,
+    onReopen: (() -> Unit)? = null,
     onNewTab: () -> Unit,
     onCloseTab: (tabId: String) -> Unit,
     onNavigateBack: () -> Unit,
@@ -42,29 +44,30 @@ fun TabsListScreen(
                         text = "Tabs (${tabs.size})",
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E1E2E)
+                        color = PeachColors.Ink
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Text("←", fontSize = 22.sp, color = Color(0xFF7E57C2), fontWeight = FontWeight.Bold)
+                        Text("←", fontSize = 22.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
+                    if (onReopen != null) TextButton(onClick = onReopen) { Text("Reopen") }
                     Button(
                         onClick = onNewTab,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2)),
+                        colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent),
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
-                        Text("+ New Tab", color = Color.White, fontFamily = FontFamily.SansSerif, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("+ New Tab", color = PeachColors.OnAccent, fontFamily = FontFamily.SansSerif, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PeachColors.Surface)
             )
         },
-        containerColor = Color(0xFFF6F6F9),
+        containerColor = PeachColors.Background,
         modifier = modifier.fillMaxSize()
     ) { paddingValues ->
         Box(
@@ -83,8 +86,8 @@ fun TabsListScreen(
                     val isActive = tab.id == activeTabId
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color.White,
-                        border = if (isActive) BorderStroke(2.dp, Color(0xFF7E57C2)) else BorderStroke(1.dp, Color(0xFFE2E2EA)),
+                        color = PeachColors.Surface,
+                        border = if (isActive) BorderStroke(2.dp, PeachColors.Accent) else BorderStroke(1.dp, PeachColors.Border),
                         shadowElevation = if (isActive) 6.dp else 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -98,7 +101,7 @@ fun TabsListScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isActive) Color(0xFFF2EDFA) else Color(0xFFFAFAFC))
+                                    .background(if (isActive) PeachColors.AccentSoft else PeachColors.Background)
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -117,7 +120,7 @@ fun TabsListScreen(
                                         fontSize = 12.sp,
                                         fontFamily = FontFamily.SansSerif,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF1E1E2E),
+                                        color = PeachColors.Ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -131,19 +134,19 @@ fun TabsListScreen(
                                         .clickable { onCloseTab(tab.id) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("✖", fontSize = 11.sp, color = Color(0xFF757575))
+                                        Text("✖", fontSize = 11.sp, color = PeachColors.Muted)
                                     }
                                 }
                             }
 
-                            HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.5.dp)
+                            HorizontalDivider(color = PeachColors.Border, thickness = 0.5.dp)
 
                             // Tab Body Preview
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                                    .background(Color(0xFFFCFCFE))
+                                    .background(PeachColors.Background)
                                     .padding(12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -151,7 +154,7 @@ fun TabsListScreen(
                                     Text(
                                         text = if (tab.url.isBlank()) "Peach Start Page" else tab.url.removePrefix("https://").removePrefix("http://"),
                                         fontSize = 11.sp,
-                                        color = Color(0xFF888888),
+                                        color = PeachColors.Muted,
                                         fontFamily = FontFamily.SansSerif,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
@@ -160,11 +163,11 @@ fun TabsListScreen(
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF7E57C2).copy(alpha = 0.12f)
+                                            color = PeachColors.Accent.copy(alpha = 0.12f)
                                         ) {
                                             Text(
                                                 text = "ACTIVE",
-                                                color = Color(0xFF7E57C2),
+                                                color = PeachColors.Accent,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFamily = FontFamily.SansSerif,

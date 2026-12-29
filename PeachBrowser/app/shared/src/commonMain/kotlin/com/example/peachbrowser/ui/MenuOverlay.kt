@@ -10,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,6 +20,10 @@ import com.example.peachbrowser.ui.theme.PeachColors
 fun MenuOverlay(
     onDismiss: () -> Unit,
     onExit: (() -> Unit)? = null,
+    desktopSite: Boolean = false,
+    onDesktopSite: ((Boolean) -> Unit)? = null,
+    onPrint: (() -> Unit)? = null,
+    onReopen: (() -> Unit)? = null,
     onFind: (() -> Unit)? = null,
     onForward: (() -> Unit)? = null,
     isFocusMode: Boolean = false,
@@ -113,6 +116,19 @@ fun MenuOverlay(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
+                    if (onDesktopSite != null) {
+                        MenuOption("▣", "Desktop site", hasToggle = true, toggleState = desktopSite,
+                            onToggle = { onDismiss(); onDesktopSite(it) })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
+                    if (onPrint != null) {
+                        MenuOption("▤", "Save page as PDF", onClick = { onDismiss(); onPrint() })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
+                    if (onReopen != null) {
+                        MenuOption("↶", "Reopen closed tab", onClick = { onDismiss(); onReopen() })
+                        HorizontalDivider(color = PeachColors.Border)
+                    }
                     if (onFind != null) {
                         MenuOption("🔎", "Find in page", onClick = {
                             onDismiss()
@@ -216,7 +232,7 @@ fun MenuOption(
                 checked = toggleState,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
+                    checkedThumbColor = PeachColors.OnAccent,
                     checkedTrackColor = PeachColors.Accent
                 )
             )

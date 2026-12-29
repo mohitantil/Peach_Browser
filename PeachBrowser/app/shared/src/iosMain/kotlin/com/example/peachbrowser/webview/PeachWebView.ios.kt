@@ -38,7 +38,7 @@ private val playbackScripts by lazy {
 private fun WKUserContentController.installScripts(state: BrowserState) {
     val exceptions = state.siteExceptions.joinToString { JsonPrimitive(it).toString() }
     val overrides = state.siteShieldOverrides.entries.sortedByDescending { it.key.length }.joinToString { (host, rule) ->
-        "[${JsonPrimitive(host)}, ${rule.shieldsUp && rule.blockTrackersAndAds}, ${rule.shieldsUp && rule.blockFingerprinting}]"
+        "[${JsonPrimitive(host)}, ${rule.shieldsUp && rule.blockAds}, ${rule.shieldsUp && rule.blockFingerprinting}]"
     }
     val settings = """
         window.__PEACH_SESSION_SALT__ = $iosSessionEntropySalt;
@@ -126,6 +126,14 @@ actual fun PeachWebView(
         wkWebView.loadRequest(NSURLRequest(NSURL(string = newUrl)))
     }
 
+    val agent = if (browserState.currentTab?.desktopSite == true)
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15"
+    else null
+    if (wkWebView.customUserAgent != agent) {
+        wkWebView.customUserAgent = agent
+        if (wkWebView.URL != null) wkWebView.reload()
+    }
+
     if (url.isNotBlank() && lastLoadedUrl == null && wkWebView.URL == null) {
         lastLoadedUrl = url
         wkWebView.loadRequest(NSURLRequest(NSURL(string = url)))
@@ -135,6 +143,7 @@ actual fun PeachWebView(
         factory = { wkWebView },
         modifier = modifier,
         update = { view ->
+            view.pageZoom = browserState.textZoom / 100.0
             controller?.canGoBack = view.canGoBack
             controller?.canGoForward = view.canGoForward
 

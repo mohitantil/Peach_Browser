@@ -9,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -207,7 +206,7 @@ fun BookmarksScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent)
                         ) {
-                            Text("Save", color = Color.White)
+                            Text("Save", color = PeachColors.OnAccent)
                         }
                     },
                     dismissButton = {

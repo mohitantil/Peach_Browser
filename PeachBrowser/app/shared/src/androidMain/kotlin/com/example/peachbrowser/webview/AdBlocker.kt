@@ -33,24 +33,29 @@ object AdBlocker {
         "clerk.accounts.dev"
     )
 
+    private val trackers = setOf(
+        "google-analytics.com", "googletagmanager.com", "scorecardresearch.com", "quantserve.com",
+        "flurry.com", "hotjar.com", "fullstory.com", "mixpanel.com", "segment.io", "amplitude.com",
+        "branch.io", "appsflyer.com", "adjust.com", "omtrdc.net", "demdex.net"
+    )
+
+    fun isTracker(url: Uri) = isDomainMatching(url.host.orEmpty().lowercase().trimEnd('.'), trackers) ||
+        (url.path.orEmpty().startsWith("/ptracking") && isDomainMatching(url.host.orEmpty(), setOf("youtube.com")))
+
     val AD_HOSTS = setOf(
         "doubleclick.net",
         "googlesyndication.com",
         "googleadservices.com",
-        "google-analytics.com",
-        "googletagmanager.com",
         "adservice.google.com",
         "pagead2.googlesyndication.com",
         "tpc.googlesyndication.com",
         "taboola.com",
         "outbrain.com",
-        "scorecardresearch.com",
         "criteo.com",
         "criteo.net",
         "adnxs.com",
         "adsrvr.org",
         "moatads.com",
-        "quantserve.com",
         "amazon-adsystem.com",
         "rubiconproject.com",
         "pubmatic.com",
@@ -70,22 +75,11 @@ object AdBlocker {
         "vungle.com",
         "ironsrc.com",
         "adcolony.com",
-        "flurry.com",
         "bidswitch.net",
         "sharethrough.com",
         "popads.net",
         "propellerads.com",
-        "hotjar.com",
-        "fullstory.com",
-        "mixpanel.com",
-        "segment.io",
-        "amplitude.com",
-        "branch.io",
-        "appsflyer.com",
-        "adjust.com",
-        "omtrdc.net",
-        "demdex.net"
-    )
+    ) + trackers
 
     @Volatile
     var globalShieldEnabled: Boolean = true
@@ -143,19 +137,19 @@ object AdBlocker {
             ?.value
     }
 
-    fun isShieldActiveForHost(host: String): Boolean {
+    fun isShieldActiveForHost(host: String, tracker: Boolean = false): Boolean {
         val cleanHost = UrlSanitizer.extractHost(host)
         if (cleanHost.isBlank()) {
             // Without an attributable origin the process-wide worker cannot inherit
             // the most recently viewed tab's cookie or filtering exceptions.
             return globalShieldEnabled || globalSiteShieldOverrides.values.any {
-                it.shieldsUp && it.blockTrackersAndAds
+                it.shieldsUp && (if (tracker) it.blockTrackers else it.blockAds)
             }
         }
         if (isDomainMatching(cleanHost, globalSiteExceptions)) return false
         val override = findLongestOverride(cleanHost)
         return if (override != null) {
-            override.shieldsUp && override.blockTrackersAndAds
+            override.shieldsUp && (if (tracker) override.blockTrackers else override.blockAds)
         } else {
             globalShieldEnabled
         }
@@ -191,26 +185,37 @@ object AdBlocker {
             val controller = ServiceWorkerControllerCompat.getInstance()
             controller.setServiceWorkerClient(object : ServiceWorkerClientCompat() {
                 override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                    if (request.isForMainFrame) return null
-                    val reqUri = request.url ?: return null
-                    val reqHost = (reqUri.host ?: "").lowercase()
-                    if (reqHost.isBlank() || !isAdRequest(reqUri)) return null
-
-                    val referer = request.requestHeaders?.get("Referer")
-                        ?: request.requestHeaders?.get("referer")
-                        ?: ""
-                    // The worker is process-wide. An unrelated tab's exception is not evidence
-                    // about this request. OAuth-looking parameters never exempt a tracker.
-                    val originHost = UrlSanitizer.extractHost(referer)
-                    val targetHost = originHost.ifBlank { reqHost }
-                    if (!isShieldActiveForHost(originHost)) return null
-                    recordBlocked(targetHost)
-                    return createEmptyResponse()
+                    return filterWorkerRequest(request)
                 }
             })
         } catch (_: Exception) {
             serviceWorkerHooked.set(false)
         }
+    }
+
+    internal fun watchProfile(profile: androidx.webkit.Profile) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) return
+        profile.serviceWorkerController.setServiceWorkerClient(object : android.webkit.ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest) = filterWorkerRequest(request)
+        })
+    }
+
+    private fun filterWorkerRequest(request: WebResourceRequest): WebResourceResponse? {
+        if (request.isForMainFrame) return null
+        val reqUri = request.url ?: return null
+        val reqHost = (reqUri.host ?: "").lowercase()
+        if (reqHost.isBlank() || !isAdRequest(reqUri)) return null
+
+        val referer = request.requestHeaders?.get("Referer")
+            ?: request.requestHeaders?.get("referer")
+            ?: ""
+        // The worker is process-wide. An unrelated tab's exception is not evidence
+        // about this request. OAuth-looking parameters never exempt a tracker.
+        val originHost = UrlSanitizer.extractHost(referer)
+        val targetHost = originHost.ifBlank { reqHost }
+        if (!isShieldActiveForHost(originHost, isTracker(reqUri))) return null
+        recordBlocked(targetHost)
+        return createEmptyResponse()
     }
 
     fun createEmptyResponse(): WebResourceResponse {

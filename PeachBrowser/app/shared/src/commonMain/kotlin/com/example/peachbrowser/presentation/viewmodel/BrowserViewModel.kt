@@ -8,6 +8,11 @@ import com.example.peachbrowser.domain.model.Tab
 import com.example.peachbrowser.presentation.mvi.BookmarkEntry
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
 import com.example.peachbrowser.presentation.mvi.BrowserState
+import com.example.peachbrowser.presentation.mvi.BrowserTheme
+import com.example.peachbrowser.presentation.mvi.ClosedTab
+import com.example.peachbrowser.presentation.mvi.LoginLifetime
+import com.example.peachbrowser.util.clearLoginProfiles
+import com.example.peachbrowser.presentation.mvi.canSuggest
 import com.example.peachbrowser.presentation.mvi.DEFAULT_SITE_EXCEPTIONS
 import com.example.peachbrowser.presentation.mvi.LEGACY_SITE_EXCEPTIONS
 import com.example.peachbrowser.presentation.mvi.DownloadItem
@@ -102,10 +107,8 @@ class BrowserViewModel(
         val state = _state.value
         val host = normalizeDomain(url)
         val exception = state.siteExceptions.any { host == it || host.endsWith(".$it") }
-        val override = state.siteShieldOverrides.entries
-            .filter { host == it.key || host.endsWith(".${it.key}") }
-            .maxByOrNull { it.key.length }?.value
-        val filter = !exception && (override?.shieldsUp ?: state.isAdBlockEnabled)
+        val override = state.shieldOverrideFor(host)?.value
+        val filter = !exception && (override?.let { it.shieldsUp && it.blockTrackers } ?: state.isAdBlockEnabled)
         return UrlSanitizer.navigationTarget(url, filter && state.isDeAmpEnabled, filter && state.isTrackingProtectionEnabled)
     }
 
@@ -117,6 +120,9 @@ class BrowserViewModel(
     private fun loadPersistedSettings() {
         try {
             val settingsList = database?.settingsQueries?.getAllSettings()?.executeAsList() ?: emptyList()
+            var lifetimes = emptyMap<String, LoginLifetime>()
+            var theme = BrowserTheme.LIGHT
+            var textZoom = 100
             var focusMode = false
             var bgPlay = _state.value.isBackgroundPlayEnabled
             var adBlock = _state.value.isAdBlockEnabled
@@ -133,6 +139,11 @@ class BrowserViewModel(
 
             for (setting in settingsList) {
                 when (setting.key) {
+                    "login_lifetimes" -> lifetimes = runCatching {
+                        Json.decodeFromString<Map<String, LoginLifetime>>(setting.setting_value)
+                    }.getOrDefault(emptyMap())
+                    "browser_theme" -> theme = BrowserTheme.entries.firstOrNull { it.name == setting.setting_value } ?: BrowserTheme.LIGHT
+                    "text_zoom" -> textZoom = setting.setting_value.toIntOrNull()?.coerceIn(50, 200) ?: 100
                     "focus_mode" -> focusMode = setting.setting_value == "true"
                     "background_play_enabled" -> bgPlay = setting.setting_value.toBooleanStrictOrNull() ?: bgPlay
                     "ad_block_enabled" -> adBlock = setting.setting_value.toBooleanStrictOrNull() ?: adBlock
@@ -181,6 +192,9 @@ class BrowserViewModel(
             }
 
             _state.value = _state.value.copy(
+                loginLifetimes = lifetimes,
+                theme = theme,
+                textZoom = textZoom,
                 isFocusMode = focusMode,
                 isBackgroundPlayEnabled = bgPlay,
                 isAdBlockEnabled = adBlock,
@@ -306,6 +320,7 @@ class BrowserViewModel(
             tabs = listOf(defaultTab),
             activeTabId = defaultTab.id,
             tabBackStack = listOf(defaultTab.id),
+            closedTabs = emptyList(),
             activePageTitle = "New Tab",
             activePageContent = "",
             mediaTabId = null,
@@ -368,7 +383,7 @@ class BrowserViewModel(
                     activePageTitle = title
                 )
                 updateCurrentTab { tab ->
-                    tab.copy(url = url, title = title, lastAccessedAt = currentTimeMillis())
+                    tab.copy(url = url, title = title, lastAccessedAt = currentTimeMillis(), signInContinuation = intent.isSignInContinuation)
                 }
                 if (!intent.isSignInContinuation && !_state.value.isPrivateMode && UrlSanitizer.isWebUrl(url) &&
                     SignInPolicy.classify(url) == SignInPolicy.Page.ORDINARY
@@ -409,6 +424,7 @@ class BrowserViewModel(
                         it.copy(
                             canGoBack = intent.canGoBack,
                             canGoForward = intent.canGoForward,
+                            signInContinuation = intent.signInContinuation ?: it.signInContinuation,
                             url = if (intent.url.isNotBlank()) intent.url else it.url,
                             title = if (intent.title.isNotBlank()) intent.title else it.title
                         )
@@ -428,10 +444,11 @@ class BrowserViewModel(
             }
             is BrowserIntent.GoHome -> {
                 val stopMedia = _state.value.mediaTabId == _state.value.activeTabId
-                releaseTabWebView(_state.value.activeTabId)
+                releaseTabWebView(_state.value.activeTabId, closing = false)
                 if (stopMedia) stopPlatformMediaService()
                 updateCurrentTab { tab ->
-                    tab.copy(url = "", title = "New Tab", canGoBack = false, canGoForward = false)
+                    tab.copy(url = "", title = "New Tab", canGoBack = false, canGoForward = false,
+                        desktopSite = false, signInContinuation = false)
                 }
                 _state.value = _state.value.copy(
                     activePageTitle = "New Tab",
@@ -495,10 +512,50 @@ class BrowserViewModel(
                     }
                 }
             }
+            is BrowserIntent.SetBrowserTheme -> {
+                _state.update { it.copy(theme = intent.theme) }
+                persistSetting("browser_theme", intent.theme.name)
+            }
+            is BrowserIntent.SetTextZoom -> {
+                val zoom = intent.percent.coerceIn(50, 200)
+                _state.update { it.copy(textZoom = zoom) }
+                persistSetting("text_zoom", zoom.toString())
+            }
+            is BrowserIntent.SetDesktopSite -> {
+                updateCurrentTab { it.copy(desktopSite = intent.enabled) }
+            }
+            BrowserIntent.ReopenClosedTab -> {
+                val state = _state.value
+                if (state.isPrivateMode) return
+                val closed = state.closedTabs.firstOrNull() ?: return
+                val target = navigationUrl(closed.url) ?: return
+                val now = currentTimeMillis()
+                val restored = Tab(
+                    id = nextTabId(), title = closed.title, url = target, initialUrl = target,
+                    desktopSite = closed.desktopSite, createdAt = now, lastAccessedAt = now
+                )
+                val replaceEmpty = state.tabs.size == 1 && state.currentUrl.isBlank()
+                // Home keeps tab-scoped logins alive until the tab itself is removed.
+                if (replaceEmpty) releaseTabWebView(state.activeTabId)
+                _state.update {
+                    it.copy(
+                        tabs = if (replaceEmpty) listOf(restored) else it.tabs + restored,
+                        tabBackStack = if (replaceEmpty) listOf(restored.id) else it.tabBackStack + restored.id,
+                        activeTabId = restored.id,
+                        activePageTitle = restored.title,
+                        closedTabs = it.closedTabs.drop(1)
+                    )
+                }
+            }
             is BrowserIntent.CloseCurrentTab -> {
                 processIntent(BrowserIntent.CloseTab(_state.value.activeTabId))
             }
             is BrowserIntent.CloseTab -> {
+                val closing = _state.value.tabs.firstOrNull { it.id == intent.tabId } ?: return
+                if (!_state.value.isPrivateMode && !closing.signInContinuation && canSuggest(closing.url)) {
+                    val entry = ClosedTab(closing.url, closing.title, closing.desktopSite)
+                    _state.update { it.copy(closedTabs = (listOf(entry) + it.closedTabs).take(10)) }
+                }
                 val isClosingActive = _state.value.activeTabId == intent.tabId
                 val closingMedia = _state.value.mediaTabId == intent.tabId
                 if (closingMedia) {
@@ -639,6 +696,17 @@ class BrowserViewModel(
                     shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
                 )
             }
+            is BrowserIntent.SetLoginLifetime -> {
+                val host = UrlSanitizer.extractRawHost(intent.host)
+                val state = _state.value
+                if (host.isBlank() || state.isPrivateMode || state.loginLifetimes[host] == intent.lifetime) return
+                val rules = if (intent.lifetime == null) state.loginLifetimes - host
+                    else state.loginLifetimes + (host to intent.lifetime)
+                clearLoginProfiles(host)
+                shredSiteData(host)
+                _state.update { it.copy(loginLifetimes = rules) }
+                persistSetting("login_lifetimes", Json.encodeToString(rules))
+            }
             is BrowserIntent.ToggleSiteShield -> {
                 val cleanHost = normalizeDomain(intent.host)
                 if (cleanHost.isNotBlank()) {
@@ -709,13 +777,14 @@ class BrowserViewModel(
                         currentState.siteExceptions
                     }
                     val existingOverride = currentState.siteShieldOverrides[cleanHost]
-                    val globalShieldsDefaultOn = currentState.isAdBlockEnabled
+                    val inheritedShieldsOn = currentState.shieldOverrideFor(cleanHost, includeExact = false)
+                        ?.value?.shieldsUp ?: currentState.isAdBlockEnabled
                     val updatedOverrides = when {
                         existingOverride != null && !existingOverride.shieldsUp -> {
-                            if (globalShieldsDefaultOn) {
+                            if (inheritedShieldsOn) {
                                 currentState.siteShieldOverrides - cleanHost
                             } else {
-                                val allFiltersDisabled = !existingOverride.blockTrackersAndAds &&
+                                val allFiltersDisabled = !existingOverride.blockAds && !existingOverride.blockTrackers &&
                                     !existingOverride.blockScripts &&
                                     !existingOverride.blockFingerprinting &&
                                     !existingOverride.blockCookies
@@ -723,19 +792,23 @@ class BrowserViewModel(
                                     existingOverride.copy(
                                         shieldsUp = true,
                                         blockTrackersAndAds = true,
+                                        blockAds = true,
+                                        blockTrackers = true,
                                         blockFingerprinting = currentState.isFarblingEnabled,
                                         blockCookies = true
                                     )
                                 } else {
                                     existingOverride.copy(
                                         shieldsUp = true,
-                                        blockTrackersAndAds = true
+                                        blockTrackersAndAds = true,
+                                        blockAds = true,
+                                        blockTrackers = true
                                     )
                                 }
                                 currentState.siteShieldOverrides + (cleanHost to restoredOverride)
                             }
                         }
-                        existingOverride == null && !globalShieldsDefaultOn -> {
+                        existingOverride == null && !inheritedShieldsOn -> {
                             currentState.siteShieldOverrides + (
                                 cleanHost to SiteShieldConfig(
                                     shieldsUp = true,
@@ -775,10 +848,14 @@ class BrowserViewModel(
                 persistSetting("site_exceptions_v2", DEFAULT_SITE_EXCEPTIONS.joinToString(","))
             }
             is BrowserIntent.ShredSiteData -> {
+                val host = UrlSanitizer.extractRawHost(intent.host)
+                if (host.isBlank()) return
+                if (!_state.value.isPrivateMode) clearLoginProfiles(host)
                 shredSiteData(intent.host)
                 val cleanHost = normalizeDomain(intent.host)
                 _state.value = _state.value.copy(
                     blockedCountsByHost = _state.value.blockedCountsByHost - cleanHost,
+                    closedTabs = _state.value.closedTabs.filterNot { normalizeDomain(it.url) == cleanHost },
                     shouldReloadTrigger = _state.value.shouldReloadTrigger + 1
                 )
             }
@@ -789,8 +866,11 @@ class BrowserViewModel(
             is BrowserIntent.ClearAllBrowsingData -> {
                 stopPlatformMediaService()
                 resetToCleanSession()
+                clearLoginProfiles(null)
+                persistSetting("login_lifetimes", "{}")
                 _state.update {
                     it.copy(
+                        loginLifetimes = emptyMap(),
                         siteShieldOverrides = emptyMap(),
                         downloads = emptyList(),
                         history = emptyList()
@@ -895,8 +975,8 @@ class BrowserViewModel(
                 }
             }
             is BrowserIntent.ClearHistory -> {
+                _state.update { it.copy(history = emptyList(), closedTabs = emptyList()) }
                 val db = database ?: return
-                _state.value = _state.value.copy(history = emptyList())
                 enqueueDatabaseOperation {
                     try {
                         db.historyQueries.clearAllHistory()

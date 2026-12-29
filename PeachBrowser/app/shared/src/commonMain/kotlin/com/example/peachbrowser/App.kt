@@ -34,6 +34,8 @@ import com.example.peachbrowser.ui.FindBar
 import com.example.peachbrowser.ui.LandingPage
 import com.example.peachbrowser.ui.MenuOverlay
 import com.example.peachbrowser.ui.ShieldSheet
+import com.example.peachbrowser.ui.SiteShieldButton
+import com.example.peachbrowser.ui.LocalMatches
 import com.example.peachbrowser.ui.SleepTimerSheet
 import com.example.peachbrowser.ui.screens.bookmarks.BookmarksScreen
 import com.example.peachbrowser.ui.screens.downloads.DownloadsScreen
@@ -75,9 +77,9 @@ object DownloadsRoute
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
-    PeachTheme {
-        val browserViewModel = koinInject<BrowserViewModel>()
-        val browserState by browserViewModel.state.collectAsState()
+    val browserViewModel = koinInject<BrowserViewModel>()
+    val browserState by browserViewModel.state.collectAsState()
+    PeachTheme(browserState.theme) {
 
         val webViewController = rememberPeachWebViewController()
         val shareLauncher = rememberShareLauncher()
@@ -132,6 +134,23 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
         val isCurrentHostException = remember(browserState.siteExceptions, activeHost) {
             activeHost.isNotBlank() && browserState.siteExceptions.any { activeHost == it || activeHost.endsWith(".$it") }
         }
+
+        fun pickMatch(intent: BrowserIntent) {
+            focusManager.clearFocus()
+            if (intent is BrowserIntent.SwitchTab) webViewController.reset()
+            browserViewModel.processIntent(intent)
+            if (isCurrentTabOnWeb && intent is BrowserIntent.LoadUrl) {
+                webViewController.loadUrl(browserViewModel.state.value.currentUrl)
+            }
+        }
+
+        val reopen: (() -> Unit)? = if (browserState.closedTabs.isEmpty()) null else ({
+            focusManager.clearFocus()
+            webViewController.reset()
+            browserViewModel.processIntent(BrowserIntent.ReopenClosedTab)
+            if (isSubScreenOpen) navController.popBackStack(BrowserHomeRoute, false)
+            Unit
+        })
 
         DisposableEffect(webViewController) {
             browserViewModel.onPausePlaybackAction = {
@@ -236,7 +255,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                     if (finding && finder != null) {
                         FindBar(finder, onClose = { finding = false })
                     } else Surface(
-                        color = Color.White,
+                        color = PeachColors.Surface,
                         shadowElevation = 4.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -251,6 +270,10 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                             .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        SiteShieldButton(browserState, activeHost, isCurrentHostException) {
+                            focusManager.clearFocus()
+                            showShieldSheet = true
+                        }
                         OutlinedTextField(
                             value = addressText,
                             onValueChange = { addressText = it },
@@ -259,25 +282,8 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                 .heightIn(min = 48.dp)
                                 .onFocusChanged { isAddressBarFocused = it.isFocused },
                             singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.SansSerif, color = Color(0xFF1E1E2E)),
+                            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.SansSerif, color = PeachColors.Ink),
                             placeholder = { Text("Search or type URL", fontFamily = FontFamily.SansSerif, fontSize = 13.sp) },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(start = 6.dp)
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            showShieldSheet = true
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (isCurrentHostException) "⚡" else if (browserState.isPrivateMode) "🔒" else "🛡️",
-                                        fontSize = 14.sp
-                                    )
-                                }
-                            },
                             trailingIcon = {
                                 val editing = isAddressBarFocused && addressText.isNotEmpty()
                                 val loading = webViewController.isLoading
@@ -291,7 +297,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                     Text(
                                         if (editing || loading) "×" else "↻",
                                         fontSize = 23.sp,
-                                        color = Color(0xFF62439F),
+                                        color = PeachColors.Accent,
                                         modifier = Modifier.semantics {
                                             contentDescription = when {
                                                 editing -> "Clear address"
@@ -304,12 +310,12 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                             },
                             shape = CircleShape,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF7E57C2),
-                                unfocusedBorderColor = Color(0xFFE0E0E0),
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color(0xFFF9F9F9),
-                                focusedTextColor = Color(0xFF1E1E2E),
-                                unfocusedTextColor = Color(0xFF1E1E2E)
+                                focusedBorderColor = PeachColors.Accent,
+                                unfocusedBorderColor = PeachColors.Border,
+                                focusedContainerColor = PeachColors.Surface,
+                                unfocusedContainerColor = PeachColors.Background,
+                                focusedTextColor = PeachColors.Ink,
+                                unfocusedTextColor = PeachColors.Ink
                             ),
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                                 onDone = {
@@ -324,12 +330,16 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                         )
                     }
                     }
+                    if (isAddressBarFocused && addressText != currentDisplayUrl) {
+                        LocalMatches(addressText, browserState.tabs, browserState.activeTabId,
+                            browserState.bookmarks, browserState.isPrivateMode, ::pickMatch)
+                    }
                     if (addressWarning != null) {
-                        Column(Modifier.fillMaxWidth().background(Color(0xFFFFE9DA))
+                        Column(Modifier.fillMaxWidth().background(PeachColors.ShieldActiveBg)
                             .padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
                                 addressWarning.message,
-                                color = Color(0xFF762B0E),
+                                color = PeachColors.ShieldActive,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
@@ -342,7 +352,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                 }) {
                                     Text(if (corroborated) "DuckDuckGo also lists ${portal.domain} ↗"
                                         else "Check ${portal.domain} on DuckDuckGo ↗",
-                                        color = Color(0xFF762B0E), fontFamily = FontFamily.SansSerif)
+                                        color = PeachColors.ShieldActive, fontFamily = FontFamily.SansSerif)
                                 }
                             }
                         }
@@ -353,7 +363,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
             bottomBar = {
                 if (!webViewController.isCustomViewShowing && !isKeyboardOpen) {
                     Surface(
-                    color = Color.White,
+                    color = PeachColors.Surface,
                     shadowElevation = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -401,7 +411,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                         // 1. Home Button: cleanly navigates active tab to Landing page
                         Surface(
                             shape = CircleShape,
-                            color = if (isLandingPage && !isSubScreenOpen) Color(0xFFE2D6F5) else Color.Transparent,
+                            color = if (isLandingPage && !isSubScreenOpen) PeachColors.AccentSoft else Color.Transparent,
                             modifier = Modifier
                                 .size(40.dp)
                                 .clickable {
@@ -416,14 +426,14 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text("⌂", fontSize = 24.sp, color = if (isLandingPage && !isSubScreenOpen) Color(0xFF7E57C2) else Color(0xFF555555))
+                                Text("⌂", fontSize = 24.sp, color = if (isLandingPage && !isSubScreenOpen) PeachColors.Accent else PeachColors.Muted)
                             }
                         }
 
                         // 2. Center Sleek '➕ New Tab' Action Button
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFFF2EDFA),
+                            color = PeachColors.AccentSoft,
                             modifier = Modifier
                                 .clickable {
                                     webViewController.reset()
@@ -444,7 +454,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "New Tab",
-                                    color = Color(0xFF7E57C2),
+                                    color = PeachColors.Accent,
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -455,8 +465,8 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                         // 3. Tabs Switcher Badge Button
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF7E57C2)),
-                            color = Color(0xFFF2EDFA),
+                            border = androidx.compose.foundation.BorderStroke(1.5.dp, PeachColors.Accent),
+                            color = PeachColors.AccentSoft,
                             modifier = Modifier
                                 .size(30.dp)
                                 .clickable {
@@ -469,7 +479,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                 Text(
                                     text = "${browserState.tabs.size}",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF7E57C2),
+                                    color = PeachColors.Accent,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.SansSerif
                                 )
@@ -480,7 +490,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                         Text(
                             text = "•••",
                             fontSize = 22.sp,
-                            color = Color(0xFF7E57C2),
+                            color = PeachColors.Accent,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .padding(8.dp)
@@ -494,7 +504,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.White)
+                    .background(PeachColors.Surface)
                     .padding(
                         top = if (isSubScreenOpen || webViewController.isCustomViewShowing) 0.dp else paddingValues.calculateTopPadding(),
                         bottom = if (webViewController.isCustomViewShowing) 0.dp else paddingValues.calculateBottomPadding()
@@ -517,7 +527,9 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                                     quickLinks = browserState.quickLinks,
                                     bookmarks = browserState.bookmarks,
                                     onManageBookmarks = ::openBookmarks,
-                                    onNavigate = browserViewModel::processIntent
+                                    tabs = browserState.tabs,
+                                    activeId = browserState.activeTabId,
+                                    onNavigate = ::pickMatch
                                 )
                             }
                         } else {
@@ -533,6 +545,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                     }
                     composable<TabsListRoute> {
                         TabsListScreen(
+                            onReopen = reopen,
                             tabs = browserState.tabs,
                             activeTabId = browserState.activeTabId,
                             onSelectTab = { tabId, _ ->
@@ -553,6 +566,8 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                     }
                     composable<SettingsRoute> {
                         SettingsScreen(
+                            theme = browserState.theme,
+                            textZoom = browserState.textZoom,
                             isFocusMode = browserState.isFocusMode,
                             isBackgroundPlayEnabled = browserState.isBackgroundPlayEnabled,
                             isAdBlockEnabled = browserState.isAdBlockEnabled,
@@ -637,10 +652,10 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                 if (!isSubScreenOpen && !webViewController.isCustomViewShowing && ((browserState.isAudioPlaying && !browserState.isFocusMode) || browserState.sleepTimer.isActive)) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = if (browserState.sleepTimer.isActive) Color(0xFFFFECE5) else Color(0xFFEDE7F6),
+                        color = if (browserState.sleepTimer.isActive) PeachColors.ShieldActiveBg else PeachColors.AccentSoft,
                         border = androidx.compose.foundation.BorderStroke(
                             width = 1.5.dp,
-                            color = if (browserState.sleepTimer.isActive) Color(0xFFFF7043) else Color(0xFF7E57C2)
+                            color = if (browserState.sleepTimer.isActive) PeachColors.ShieldActive else PeachColors.Accent
                         ),
                         shadowElevation = 6.dp,
                         modifier = Modifier
@@ -659,7 +674,7 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (browserState.sleepTimer.isActive) browserState.sleepTimer.formattedRemaining else "Sleep Timer",
-                                color = if (browserState.sleepTimer.isActive) Color(0xFFD84315) else Color(0xFF5E35B1),
+                                color = if (browserState.sleepTimer.isActive) PeachColors.ShieldActive else PeachColors.Accent,
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
@@ -681,6 +696,12 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                 val activeTitleForMenu = webViewController.currentTitle.ifBlank { browserState.activePageTitle }
                 val isBookmarked = browserState.bookmarks.any { it.url == activeUrlForMenu }
                 MenuOverlay(
+                    desktopSite = activeTab?.desktopSite == true,
+                    onDesktopSite = if (isCurrentTabOnWeb) ({ enabled ->
+                        browserViewModel.processIntent(BrowserIntent.SetDesktopSite(enabled))
+                    }) else null,
+                    onPrint = if (isCurrentTabOnWeb) webViewController.printPage else null,
+                    onReopen = reopen,
                     onDismiss = { showMenuSheet = false },
                     onExit = if (clearOnExit) onExit else null,
                     onFind = if (isCurrentTabOnWeb && finder != null) ({ finding = true }) else null,
@@ -763,6 +784,9 @@ fun App(onExit: (() -> Unit)? = null, portalLookup: PortalLookup? = null) {
                     },
                     onEnableSiteShields = { host ->
                         browserViewModel.processIntent(BrowserIntent.EnableSiteShields(host))
+                    },
+                    onLoginLifetime = { host, lifetime ->
+                        browserViewModel.processIntent(BrowserIntent.SetLoginLifetime(host, lifetime))
                     },
                     onShredSiteData = { host ->
                         browserViewModel.processIntent(BrowserIntent.ShredSiteData(host))

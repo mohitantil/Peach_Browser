@@ -28,13 +28,9 @@ internal fun enqueuePeachDownload(
 ) {
     try {
         val now = currentTimeMillis()
-        if (downloadUrl.startsWith("blob:")) {
-            Toast.makeText(ctx, "Blob download handled by page", Toast.LENGTH_SHORT).show()
-            return
-        }
         if (downloadUrl.startsWith("data:")) {
             if (downloadUrl.length > 8 * 1024 * 1024) {
-                Toast.makeText(ctx, "Image too large for inline download", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Inline file exceeds the 8 MB limit", Toast.LENGTH_SHORT).show()
                 return
             }
             val commaIndex = downloadUrl.indexOf(',')
@@ -44,7 +40,7 @@ internal fun enqueuePeachDownload(
                 val mime = meta.substringBefore(';').ifBlank { "image/png" }
                 val rawExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
                 val ext = rawExt.filter { it.isLetterOrDigit() }.ifBlank { "bin" }
-                val fileName = "peach_image_$now.$ext"
+                val fileName = "peach_$now.$ext"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 downloadsDir.mkdirs()
                 val destFile = File(downloadsDir, fileName)

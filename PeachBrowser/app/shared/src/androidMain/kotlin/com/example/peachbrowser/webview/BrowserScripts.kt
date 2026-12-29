@@ -1,7 +1,6 @@
 package com.example.peachbrowser.webview
 
 import android.net.Uri
-import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.webkit.WebMessageCompat
@@ -69,7 +68,7 @@ internal fun PeachNativeWebView.installScripts(source: String) {
     }
     register(config(isShieldEnabled, isShieldEnabled && isFarblingEnabled), setOf("*"))
     siteShieldOverrides.entries.sortedBy { it.key.length }.forEach { (host, settings) ->
-        registerSite(host, config(settings.shieldsUp && settings.blockTrackersAndAds,
+        registerSite(host, config(settings.shieldsUp && settings.blockAds,
             settings.shieldsUp && settings.blockFingerprinting))
     }
     siteExceptions.forEach { registerSite(it, config(false, false, true)) }
@@ -91,7 +90,7 @@ internal fun PeachNativeWebView.restrictBeforeNavigation(url: String) {
     val target = UrlSanitizer.extractHost(url)
     if (target != currentMainFrameHost) {
         awaitingNewHost = true
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        cookies.setAcceptThirdPartyCookies(this, false)
         if (isScriptBlockedForHost(target)) settings.javaScriptEnabled = false
     }
 }
@@ -103,7 +102,7 @@ internal fun PeachNativeWebView.applyDocumentPolicy(host: String) {
     val allowScripts = !isScriptBlockedForHost(host)
     if (settings.javaScriptEnabled != allowScripts) settings.javaScriptEnabled = allowScripts
     val accept = isThirdPartyCookieAllowedForHost(host)
-    val manager = CookieManager.getInstance()
+    val manager = cookies
     if (manager.acceptThirdPartyCookies(this) != accept) manager.setAcceptThirdPartyCookies(this, accept)
 }
 
@@ -125,7 +124,8 @@ internal fun PeachNativeWebView.onDocumentStart(url: String, scripts: String) {
 internal fun PeachNativeWebView.filterResource(request: WebResourceRequest?): WebResourceResponse? {
     if (request == null || request.isForMainFrame || !AdBlocker.isAdRequest(request.url)) return null
     val owner = currentMainFrameHost
-    if (!isShieldActiveForHost(owner)) return null
+    val block = if (AdBlocker.isTracker(request.url)) blocksTrackers(owner) else isShieldActiveForHost(owner)
+    if (!block) return null
     AdBlocker.recordBlocked(owner)
     return AdBlocker.createEmptyResponse()
 }

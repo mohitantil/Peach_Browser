@@ -4,7 +4,7 @@ import android.app.Application
 import com.example.peachbrowser.db.PeachDatabase
 import com.example.peachbrowser.di.initKoin
 import com.example.peachbrowser.util.AndroidContextHolder
-import com.example.peachbrowser.util.clearWebViewFilesPreInit
+import com.example.peachbrowser.webview.SiteProfiles
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 
@@ -35,8 +35,6 @@ class PeachApplication : Application() {
             true
         }
 
-        if (shouldClearSession) {
-            clearWebViewFilesPreInit(this)
-        }
+        SiteProfiles.start(this, shouldClearSession)
     }
 }

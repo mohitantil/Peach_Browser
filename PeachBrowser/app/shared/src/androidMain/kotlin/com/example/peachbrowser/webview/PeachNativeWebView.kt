@@ -76,7 +76,19 @@ internal fun buildErrorHtml(description: String, failingUrl: String): String {
     """.trimIndent()
 }
 
-class PeachNativeWebView(context: Context) : WebView(context) {
+class PeachNativeWebView(context: Context, internal val profileName: String? = null) : WebView(context) {
+    init {
+        if (profileName != null) {
+            androidx.webkit.WebViewCompat.setProfile(this, profileName)
+            AdBlocker.watchProfile(androidx.webkit.WebViewCompat.getProfile(this))
+        }
+    }
+    internal val mobileAgent by lazy { settings.userAgentString }
+    internal var desktopSite = false
+    internal var recovery: Pair<String, android.os.Bundle>? = null
+    internal var pageFiles: PageFiles? = null
+    internal var pageDownload: kotlinx.coroutines.Job? = null
+    internal var launchPicker: ((android.content.Intent) -> Unit)? = null
     internal val signInJourney = SignInJourney(android.os.SystemClock::elapsedRealtime)
     internal var boundController: PeachWebViewController? = null
     internal var lastLoadedUrl: String? = null
@@ -165,7 +177,12 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     fun isShieldActiveForHost(host: String): Boolean {
         if (isSiteException(host)) return false
         val override = findOverride(host)
-        return if (override != null) override.shieldsUp && override.blockTrackersAndAds else isShieldEnabled
+        return if (override != null) override.shieldsUp && override.blockAds else isShieldEnabled
+    }
+
+    fun blocksTrackers(host: String): Boolean {
+        if (isSiteException(host)) return false
+        return findOverride(host)?.let { it.shieldsUp && it.blockTrackers } ?: isShieldEnabled
     }
 
     fun isFarblingActiveForHost(host: String): Boolean {
@@ -191,7 +208,7 @@ class PeachNativeWebView(context: Context) : WebView(context) {
     }
 
     fun privacyHeadersForHost(host: String): Map<String, String> {
-        return if (isTrackingProtectionEnabled && isShieldActiveForHost(host)) {
+        return if (isTrackingProtectionEnabled && blocksTrackers(host)) {
             mapOf("DNT" to "1", "Sec-GPC" to "1")
         } else {
             emptyMap()

@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.lifecycleScope
+import com.example.peachbrowser.presentation.mvi.BrowserTheme
 import com.example.peachbrowser.presentation.viewmodel.BrowserViewModel
 import com.example.peachbrowser.service.PeachMediaService
 import com.example.peachbrowser.util.AndroidContextHolder
@@ -17,6 +18,7 @@ import com.example.peachbrowser.util.requestPostNotificationsLazilyIfNeeded
 import com.example.peachbrowser.util.revokeOsSensorPermissionsOnKill
 import com.example.peachbrowser.webview.AndroidTabWebViewPool
 import com.example.peachbrowser.webview.AppBackgroundTracker
+import com.example.peachbrowser.webview.SiteProfiles
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -50,6 +52,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             browserViewModel.state.map { it.isPrivateMode }.distinctUntilChanged().collect { enabled ->
                 protectPrivateWindow(enabled)
+            }
+        }
+        lifecycleScope.launch {
+            browserViewModel.state.map { it.theme }.distinctUntilChanged().collect { theme ->
+                val light = theme == BrowserTheme.LIGHT
+                // WebView derives prefers-color-scheme from the Android theme, not Compose colors.
+                setTheme(if (light) android.R.style.Theme_Material_Light_NoActionBar
+                    else android.R.style.Theme_Material_NoActionBar)
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = light
+                    isAppearanceLightNavigationBars = light
+                }
             }
         }
         handleIncomingIntent(intent)
@@ -183,6 +197,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         AppBackgroundTracker.revokeEphemeralSensors()
+        SiteProfiles.flushRememberedCookies()
         revokeOsSensorPermissionsOnKill(this)
         ensureBackgroundMediaServiceState()
     }
@@ -245,6 +260,8 @@ class MainActivity : ComponentActivity() {
                 revokeOsSensorPermissionsOnKill(this)
                 if (browserViewModel.state.value.isClearSessionOnExitEnabled || browserViewModel.state.value.isPrivateMode) {
                     browserViewModel.resetToCleanSession()
+                } else {
+                    SiteProfiles.endSession(clearOrdinary = false)
                 }
             }
         } catch (e: Exception) {

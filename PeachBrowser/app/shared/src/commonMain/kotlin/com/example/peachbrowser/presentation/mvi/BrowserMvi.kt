@@ -49,6 +49,12 @@ data class MediaMetadataState(
     val isPlaying: Boolean = false
 )
 
+enum class BrowserTheme(val label: String) {
+    LIGHT("Light"), DARK("Dark"), AMOLED("AMOLED")
+}
+
+data class ClosedTab(val url: String, val title: String, val desktopSite: Boolean)
+
 enum class SleepTimerAction {
     PAUSE_PLAYBACK,
     CLOSE_TAB,
@@ -70,6 +76,10 @@ data class SleepTimerState(
         }
 }
 
+enum class LoginLifetime(val label: String) {
+    TAB("Until tab closes"), BROWSER("Until browser closes"), MANUAL("Until I manually clear it")
+}
+
 @Serializable
 data class SiteShieldConfig(
     val shieldsUp: Boolean = true,
@@ -77,7 +87,9 @@ data class SiteShieldConfig(
     val blockScripts: Boolean = false,
     val blockFingerprinting: Boolean = true,
     val blockCookies: Boolean = true,
-    val blockedCount: Int = 0
+    val blockedCount: Int = 0,
+    val blockAds: Boolean = blockTrackersAndAds,
+    val blockTrackers: Boolean = blockTrackersAndAds
 )
 
 @Serializable
@@ -107,6 +119,10 @@ sealed interface BrowserIntent {
     data class AddTab(val url: String = "", val parentTabId: String? = null) : BrowserIntent
     data class SwitchTab(val tabId: String) : BrowserIntent
     data class CloseTab(val tabId: String) : BrowserIntent
+    object ReopenClosedTab : BrowserIntent
+    data class SetDesktopSite(val enabled: Boolean) : BrowserIntent
+    data class SetBrowserTheme(val theme: BrowserTheme) : BrowserIntent
+    data class SetTextZoom(val percent: Int) : BrowserIntent
     object CloseCurrentTab : BrowserIntent
     object PopTab : BrowserIntent
     data class UpdateTabNavState(
@@ -114,7 +130,8 @@ sealed interface BrowserIntent {
         val canGoBack: Boolean,
         val canGoForward: Boolean,
         val url: String,
-        val title: String
+        val title: String,
+        val signInContinuation: Boolean? = null
     ) : BrowserIntent
     data class ToggleFocusMode(val enabled: Boolean) : BrowserIntent
     data class ToggleBackgroundPlay(val enabled: Boolean) : BrowserIntent
@@ -139,6 +156,7 @@ sealed interface BrowserIntent {
 
     // Shield & Site Exceptions
     data class ReloadActiveTab(val forced: Boolean = false) : BrowserIntent
+    data class SetLoginLifetime(val host: String, val lifetime: LoginLifetime?) : BrowserIntent
     data class ToggleSiteShield(val host: String, val config: SiteShieldConfig) : BrowserIntent
     data class ClearSiteShieldOverride(val host: String) : BrowserIntent
     data class UpdateBlockedCount(val host: String, val count: Int) : BrowserIntent
@@ -180,6 +198,9 @@ data class BrowserState(
     val tabs: List<Tab> = listOf(Tab(id = "tab_1")),
     val activeTabId: String = "tab_1",
     val tabBackStack: List<String> = listOf("tab_1"),
+    val closedTabs: List<ClosedTab> = emptyList(),
+    val theme: BrowserTheme = BrowserTheme.LIGHT,
+    val textZoom: Int = 100,
     val isFocusMode: Boolean = false,
     val isBackgroundPlayEnabled: Boolean = true,
     val isAdBlockEnabled: Boolean = true,
@@ -202,6 +223,7 @@ data class BrowserState(
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
     val blockedCountsByHost: Map<String, Int> = emptyMap(),
+    val loginLifetimes: Map<String, LoginLifetime> = emptyMap(),
     val siteShieldOverrides: Map<String, SiteShieldConfig> = emptyMap(),
     val siteExceptions: Set<String> = DEFAULT_SITE_EXCEPTIONS,
     val shouldReloadTrigger: Int = 0,
@@ -218,4 +240,9 @@ data class BrowserState(
     val canGoForwardInTab: Boolean get() = currentTab?.canGoForward == true
     val hasTabBackHistory: Boolean get() = tabBackStack.size > 1
     val previousTabId: String? get() = if (tabBackStack.size > 1) tabBackStack[tabBackStack.size - 2] else null
+
+    internal fun shieldOverrideFor(host: String, includeExact: Boolean = true) =
+        siteShieldOverrides.entries
+            .filter { (includeExact && host == it.key) || host.endsWith(".${it.key}") }
+            .maxByOrNull { it.key.length }
 }

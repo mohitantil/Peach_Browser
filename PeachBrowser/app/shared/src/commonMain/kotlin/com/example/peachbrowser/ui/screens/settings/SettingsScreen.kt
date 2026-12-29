@@ -13,18 +13,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.peachbrowser.presentation.mvi.BrowserIntent
+import com.example.peachbrowser.presentation.mvi.BrowserTheme
 import com.example.peachbrowser.presentation.mvi.DEFAULT_SITE_EXCEPTIONS
 import com.example.peachbrowser.ui.theme.PeachColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    theme: BrowserTheme = BrowserTheme.LIGHT,
+    textZoom: Int = 100,
     isFocusMode: Boolean = false,
     isBackgroundPlayEnabled: Boolean = true,
     isAdBlockEnabled: Boolean = true,
@@ -49,16 +51,16 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings", fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = Color(0xFF1E1E2E)) },
+                title = { Text("Settings", fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = PeachColors.Ink) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Text("←", fontSize = 22.sp, color = Color(0xFF7E57C2), fontWeight = FontWeight.Bold)
+                        Text("←", fontSize = 22.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PeachColors.Surface)
             )
         },
-        containerColor = Color(0xFFFAFAFA),
+        containerColor = PeachColors.Background,
         modifier = modifier.fillMaxSize()
     ) { paddingValues ->
         Column(
@@ -68,37 +70,69 @@ fun SettingsScreen(
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
+            Text("Appearance", color = PeachColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Surface(shape = RoundedCornerShape(16.dp), color = PeachColors.Surface) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BrowserTheme.entries.forEach { option ->
+                            Surface(
+                                selected = theme == option,
+                                onClick = { onIntent(BrowserIntent.SetBrowserTheme(option)) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (theme == option) PeachColors.Accent else PeachColors.SurfaceMuted
+                            ) {
+                                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                    Text(option.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                        color = if (theme == option) PeachColors.OnAccent else PeachColors.Ink)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Website text", modifier = Modifier.weight(1f), color = PeachColors.Ink)
+                        TextButton(enabled = textZoom > 50, onClick = { onIntent(BrowserIntent.SetTextZoom(textZoom - 10)) }) { Text("A−") }
+                        TextButton(onClick = { onIntent(BrowserIntent.SetTextZoom(100)) }) { Text("$textZoom%") }
+                        TextButton(enabled = textZoom < 200, onClick = { onIntent(BrowserIntent.SetTextZoom(textZoom + 10)) }) { Text("A+") }
+                    }
+                    Text("Tap the percentage to reset website text size.", color = PeachColors.Muted, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+
             // Section 1: Privacy & Ephemeral Browsing
             Text(
                 text = "Privacy & Data Protection",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF7E57C2),
+                color = PeachColors.Accent,
                 fontFamily = FontFamily.SansSerif,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = PeachColors.Surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
                     SettingsToggleRow(
                         title = "Clear Session on Exit",
-                        subtitle = "Keep new history and download records in memory only. Closing Peach clears tabs, cookies, site data and cache. Saved files and bookmarks stay.",
+                        subtitle = "Keep new history and download records in memory only. Closing Peach clears ordinary tabs and site data. Manually remembered logins, files and bookmarks stay.",
                         checked = isClearSessionOnExitEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleClearSessionOnExit(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     SettingsToggleRow(
                         title = "Privacy Shield",
                         subtitle = "Filter known ads and trackers and limit third-party cookies. Some ads may still appear.",
                         checked = isAdBlockEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleAdBlock(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     if (portalLookupEnabled != null) {
                         SettingsToggleRow(
                             title = "Check exam portal lookalikes",
@@ -106,7 +140,7 @@ fun SettingsScreen(
                             checked = portalLookupEnabled,
                             onCheckedChange = { onIntent(BrowserIntent.TogglePortalLookup(it)) }
                         )
-                        HorizontalDivider(color = Color(0xFFF2F2F2))
+                        HorizontalDivider(color = PeachColors.Border)
                     }
                     SettingsToggleRow(
                         title = "Strip Tracking Parameters",
@@ -114,28 +148,28 @@ fun SettingsScreen(
                         checked = isTrackingProtectionEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleTrackingProtection(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     SettingsToggleRow(
                         title = "Fingerprint Protection",
                         subtitle = "Adds per-session noise to Canvas and AudioBuffer reads.",
                         checked = isFarblingEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleFarbling(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     SettingsToggleRow(
                         title = "Unwrap AMP Links",
                         subtitle = "Opens canonical publisher URLs directly.",
                         checked = isDeAmpEnabled,
                         onCheckedChange = { onIntent(BrowserIntent.ToggleDeAmp(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     SettingsToggleRow(
                         title = "Private Mode",
                         subtitle = "Disables history recording and blocks third-party cookies.",
                         checked = isPrivateMode,
                         onCheckedChange = { onIntent(BrowserIntent.TogglePrivateMode(it)) }
                     )
-                    HorizontalDivider(color = Color(0xFFF2F2F2))
+                    HorizontalDivider(color = PeachColors.Border)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -147,8 +181,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Clear Browsing Data Now", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFFD32F2F), fontFamily = FontFamily.SansSerif)
-                            Text("Clear history, cookies, cache and the download list.", fontSize = 12.sp, color = Color(0xFF757575), fontFamily = FontFamily.SansSerif)
+                            Text("Clear Browsing Data Now", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PeachColors.Danger, fontFamily = FontFamily.SansSerif)
+                            Text("Clear history, cookies, cache and the download list.", fontSize = 12.sp, color = PeachColors.Muted, fontFamily = FontFamily.SansSerif)
                         }
                         Text("🗑️", fontSize = 18.sp)
                     }
@@ -159,12 +193,12 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFE8F5E9),
+                    color = PeachColors.SafeBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Tabs closed. Browsing data cleanup requested.",
-                        color = Color(0xFF2E7D32),
+                        color = PeachColors.Safe,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
@@ -187,14 +221,14 @@ fun SettingsScreen(
                     text = "Site Exceptions (Compatibility Mode)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF7E57C2),
+                    color = PeachColors.Accent,
                     fontFamily = FontFamily.SansSerif
                 )
                 Text(
                     text = "Reset Defaults",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF5E35B1),
+                    color = PeachColors.Accent,
                     fontFamily = FontFamily.SansSerif,
                     modifier = Modifier.clickable {
                         onIntent(BrowserIntent.ResetDefaultSiteExceptions)
@@ -204,7 +238,7 @@ fun SettingsScreen(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = PeachColors.Surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -212,7 +246,7 @@ fun SettingsScreen(
                     Text(
                         text = "Peach handles sign-in redirects automatically. Sites you add here skip ad and fingerprint protection. Your cookie settings still apply.",
                         fontSize = 12.sp,
-                        color = Color(0xFF757575),
+                        color = PeachColors.Muted,
                         fontFamily = FontFamily.SansSerif
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -221,8 +255,8 @@ fun SettingsScreen(
                     sortedDomains.forEach { domain ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFF7F3FC),
-                            border = BorderStroke(1.dp, Color(0xFFE2D6F5)),
+                            color = PeachColors.AccentSoft,
+                            border = BorderStroke(1.dp, PeachColors.AccentSoft),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 3.dp)
@@ -241,20 +275,20 @@ fun SettingsScreen(
                                         text = domain,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = Color(0xFF1E1E2E),
+                                        color = PeachColors.Ink,
                                         fontFamily = FontFamily.SansSerif
                                     )
                                 }
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFFEDE7F6),
+                                    color = PeachColors.AccentSoft,
                                     modifier = Modifier
                                         .size(26.dp)
                                         .clip(CircleShape)
                                         .clickable { onIntent(BrowserIntent.RemoveSiteException(domain)) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("✕", fontSize = 11.sp, color = Color(0xFF5E35B1), fontWeight = FontWeight.Bold)
+                                        Text("✕", fontSize = 11.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -269,12 +303,12 @@ fun SettingsScreen(
                             showAddExceptionDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFF7E57C2)),
+                        border = BorderStroke(1.dp, PeachColors.Accent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "+ Add Domain Exception",
-                            color = Color(0xFF7E57C2),
+                            color = PeachColors.Accent,
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
@@ -285,7 +319,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Surface(shape = RoundedCornerShape(16.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = RoundedCornerShape(16.dp), color = PeachColors.Surface, modifier = Modifier.fillMaxWidth()) {
                 SettingsToggleRow(
                     title = "Focus mode",
                     subtitle = "Hide Home shortcuts, bookmarks and the floating media button. Active timers stay visible.",
@@ -300,14 +334,14 @@ fun SettingsScreen(
                 text = "Media Playback",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF7E57C2),
+                color = PeachColors.Accent,
                 fontFamily = FontFamily.SansSerif,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = PeachColors.Surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -326,14 +360,14 @@ fun SettingsScreen(
                 text = "Default Search Engine",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF7E57C2),
+                color = PeachColors.Accent,
                 fontFamily = FontFamily.SansSerif,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = PeachColors.Surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -345,7 +379,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onIntent(BrowserIntent.SetSearchEngine(engine.id)) }
-                                .background(if (isSelected) Color(0xFFF7F3FC) else Color.White)
+                                .background(if (isSelected) PeachColors.AccentSoft else PeachColors.Surface)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -361,14 +395,14 @@ fun SettingsScreen(
                                         text = engine.displayName,
                                         fontSize = 15.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFF7E57C2) else Color(0xFF1E1E2E),
+                                        color = if (isSelected) PeachColors.Accent else PeachColors.Ink,
                                         fontFamily = FontFamily.SansSerif
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = engine.description,
                                         fontSize = 12.sp,
-                                        color = Color(0xFF757575),
+                                        color = PeachColors.Muted,
                                         fontFamily = FontFamily.SansSerif
                                     )
                                 }
@@ -377,13 +411,13 @@ fun SettingsScreen(
                                 selected = isSelected,
                                 onClick = { onIntent(BrowserIntent.SetSearchEngine(engine.id)) },
                                 colors = RadioButtonDefaults.colors(
-                                    selectedColor = Color(0xFF7E57C2),
-                                    unselectedColor = Color(0xFFBDBDBD)
+                                    selectedColor = PeachColors.Accent,
+                                    unselectedColor = PeachColors.Muted
                                 )
                             )
                         }
                         if (index < com.example.peachbrowser.util.SearchEngine.entries.size - 1) {
-                            HorizontalDivider(color = Color(0xFFF2F2F2))
+                            HorizontalDivider(color = PeachColors.Border)
                         }
                     }
                 }
@@ -449,7 +483,7 @@ fun SettingsScreen(
             AlertDialog(
                 onDismissRequest = { confirmClear = false },
                 title = { Text("Clear browsing data?") },
-                text = { Text("This closes all tabs and clears history, cookies, cache, site overrides and download records. Bookmarks, shortcuts and downloaded files stay on your device.") },
+                text = { Text("This closes all tabs and clears history, remembered logins, cookies, cache, site overrides and download records. Bookmarks, shortcuts and downloaded files stay on your device.") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmClear = false
@@ -501,19 +535,19 @@ fun SettingsScreen(
                         }
                         PrivacyPolicySection(
                             heading = "Clear Session on Exit",
-                            body = "This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of cookies, site storage, cache, form data and saved HTTP credentials. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled."
+                            body = "This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of ordinary cookies, site storage, cache, form data and saved HTTP credentials. Hosts you explicitly remember until manual clearing keep a separate WebView profile. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled."
                         )
                         PrivacyPolicySection(
                             heading = "Private browsing",
-                            body = "Changing modes closes tabs, stops playback and clears site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device."
+                            body = "On supported Android WebViews, the address bar shield lets you choose a login lifetime for an HTTPS host. Changing it starts a fresh session. Tab and browser profiles expire at their respective boundaries. Manual profiles can retain cookies, cache and other site storage, including embedded content, until you clear them. Sites can expire their own logins. Private tabs never use those profiles. Site clearing can also remove related subdomains from ordinary WebView storage. Changing modes closes tabs, stops playback and clears ordinary site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device."
                         )
                         PrivacyPolicySection(
                             heading = "Saved records and deletion",
-                            body = "With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences."
+                            body = "With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, remembered logins, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences."
                         )
                         PrivacyPolicySection(
                             heading = "Downloads and sharing",
-                            body = "Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled."
+                            body = "Suggestions use open tabs and bookmarks on the device. Recently closed pages are kept in memory during the session. Private browsing skips both features. Websites receive files you select with the system picker. Android printing handles pages you send to Save as PDF. Confirmed generated files and authenticated downloads can use the originating page’s session. Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled."
                         )
                         PrivacyPolicySection(
                             heading = "Camera and microphone",
@@ -553,7 +587,7 @@ fun SettingsScreen(
                         Text(
                             "Enter a domain (e.g. example.com or news.ycombinator.com) to run in Compatibility Mode.",
                             fontSize = 13.sp,
-                            color = Color(0xFF616161),
+                            color = PeachColors.Muted,
                             fontFamily = FontFamily.SansSerif
                         )
                         Spacer(modifier = Modifier.height(10.dp))
@@ -575,14 +609,14 @@ fun SettingsScreen(
                             }
                             showAddExceptionDialog = false
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2))
+                        colors = ButtonDefaults.buttonColors(containerColor = PeachColors.Accent)
                     ) {
-                        Text("Add Exception", color = Color.White)
+                        Text("Add Exception", color = PeachColors.OnAccent)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showAddExceptionDialog = false }) {
-                        Text("Cancel", color = Color(0xFF757575))
+                        Text("Cancel", color = PeachColors.Muted)
                     }
                 }
             )
@@ -606,17 +640,17 @@ fun SettingsToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1E1E2E), fontFamily = FontFamily.SansSerif)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = PeachColors.Ink, fontFamily = FontFamily.SansSerif)
             Spacer(modifier = Modifier.height(2.dp))
-            Text(subtitle, fontSize = 12.sp, color = Color(0xFF757575), fontFamily = FontFamily.SansSerif)
+            Text(subtitle, fontSize = 12.sp, color = PeachColors.Muted, fontFamily = FontFamily.SansSerif)
         }
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFFF2EDFA),
-                checkedTrackColor = Color(0xFF7E57C2)
+                checkedThumbColor = PeachColors.AccentSoft,
+                checkedTrackColor = PeachColors.Accent
             )
         )
     }

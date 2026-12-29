@@ -20,19 +20,19 @@ Peach compares addresses with selected Indian exam portals on your device. By de
 
 ## Clear Session on Exit
 
-This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of cookies, site storage, cache, form data and saved HTTP credentials. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled.
+This setting is on by default. New history and Peach download records stay in memory for this session. Closing Peach clears tabs and requests removal of ordinary cookies, site storage, cache, form data and saved HTTP credentials. Hosts you explicitly remember until manual clearing keep a separate WebView profile. Use Clear session and exit in the menu or press Back on the start page. Switching apps keeps the session open. Android may interrupt cleanup, so Peach also clears WebView data before starting a fresh session. Android app backup is disabled.
 
 ## Private browsing
 
-Changing modes closes tabs, stops playback and clears site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device.
+On supported Android WebViews, the address bar shield lets you choose a login lifetime for an HTTPS host. Changing it starts a fresh session. Tab and browser profiles expire at their respective boundaries. Manual profiles can retain cookies, cache and other site storage, including embedded content, until you clear them. Sites can expire their own logins. Private tabs never use those profiles. Site clearing can also remove related subdomains from ordinary WebView storage. Changing modes closes tabs, stops playback and clears ordinary site data. Private mode always clears on exit and skips new history. Peach requests screen capture protection for the main private window. Bookmarks you save, downloaded files, settings and records saved earlier remain on the device.
 
 ## Saved records and deletion
 
-With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences.
+With exit clearing off, ordinary browsing can retain site data, up to 500 history entries and up to 30 days of download records. Settings, shortcuts and bookmarks persist until removed. Clear browsing data in Settings removes history, remembered logins, site overrides and download records along with the session. Use Bookmarks to remove bookmarks or Android app storage settings to reset all local preferences.
 
 ## Downloads and sharing
 
-Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled.
+Suggestions use open tabs and bookmarks on the device. Recently closed pages are kept in memory during the session. Private browsing skips both features. Websites receive files you select with the system picker. Android printing handles pages you send to Save as PDF. Confirmed generated files and authenticated downloads can use the originating page’s session. Android may retain downloaded files, source addresses and notifications even in private mode. Delete files in Downloads or your file manager. Sharing sends the selected page to the app you choose. Peach previews supported shared documents locally with scripting and network access disabled.
 
 ## Camera and microphone
 

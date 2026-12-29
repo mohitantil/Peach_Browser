@@ -109,7 +109,7 @@ object IosTabWebViewPool {
     }
 }
 
-actual fun releaseTabWebView(tabId: String) {
+actual fun releaseTabWebView(tabId: String, closing: Boolean) {
     IosTabWebViewPool.remove(tabId)
 }
 

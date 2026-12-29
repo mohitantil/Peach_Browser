@@ -10,7 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import com.example.peachbrowser.ui.theme.PeachColors
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,7 +39,7 @@ fun SleepTimerSheet(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = Color(0xFFFAF7FD),
+        color = PeachColors.Background,
         tonalElevation = 16.dp,
         shadowElevation = 24.dp
     ) {
@@ -57,7 +57,7 @@ fun SleepTimerSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFFFFECE5),
+                        color = PeachColors.ShieldActiveBg,
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -68,14 +68,14 @@ fun SleepTimerSheet(
                     Column {
                         Text(
                             text = "Audio Sleep Timer",
-                            color = Color(0xFF1E1E2E),
+                            color = PeachColors.Ink,
                             fontSize = 18.sp,
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = if (state.isActive) "Clock-synchronized countdown" else "Stop media when you drift off to sleep",
-                            color = Color(0xFF757575),
+                            color = PeachColors.Muted,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.SansSerif
                         )
@@ -84,11 +84,11 @@ fun SleepTimerSheet(
 
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFFE2D6F5),
+                    color = PeachColors.AccentSoft,
                     modifier = Modifier.size(32.dp).clickable(onClick = onDismiss)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text("✕", fontSize = 13.sp, color = Color(0xFF555555))
+                        Text("✕", fontSize = 13.sp, color = PeachColors.Muted)
                     }
                 }
             }
@@ -97,9 +97,9 @@ fun SleepTimerSheet(
                 // Active Countdown View
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = Color.White,
+                    color = PeachColors.Surface,
                     shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, Color(0xFFFFCCBC)),
+                    border = BorderStroke(1.dp, PeachColors.ShieldActiveBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -110,7 +110,7 @@ fun SleepTimerSheet(
                             text = "TIME REMAINING",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFF7043),
+                            color = PeachColors.ShieldActive,
                             letterSpacing = 1.sp
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -119,7 +119,7 @@ fun SleepTimerSheet(
                             fontSize = 46.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.SansSerif,
-                            color = Color(0xFF1E1E2E)
+                            color = PeachColors.Ink
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         val actionDesc = when (state.action) {
@@ -130,7 +130,7 @@ fun SleepTimerSheet(
                         Text(
                             text = "⚡ $actionDesc",
                             fontSize = 13.sp,
-                            color = Color(0xFF666666),
+                            color = PeachColors.Muted,
                             fontFamily = FontFamily.SansSerif
                         )
 
@@ -147,9 +147,9 @@ fun SleepTimerSheet(
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = Color(0xFF7E57C2)
+                                        contentColor = PeachColors.Accent
                                     ),
-                                    border = BorderStroke(1.dp, Color(0xFFD1C4E9))
+                                    border = BorderStroke(1.dp, PeachColors.Border)
                                 ) {
                                     Text("+$addMins m", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -167,8 +167,8 @@ fun SleepTimerSheet(
                             modifier = Modifier.fillMaxWidth().height(44.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFFEBEE),
-                                contentColor = Color(0xFFD32F2F)
+                                containerColor = PeachColors.DangerBg,
+                                contentColor = PeachColors.Danger
                             )
                         ) {
                             Text(
@@ -185,7 +185,7 @@ fun SleepTimerSheet(
                     text = "Select Duration",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1E1E2E),
+                    color = PeachColors.Ink,
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
 
@@ -206,8 +206,8 @@ fun SleepTimerSheet(
                                     selectedMinutes = mins
                                 },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) Color(0xFF7E57C2) else Color.White,
-                            border = BorderStroke(1.dp, if (isSelected) Color(0xFF7E57C2) else Color(0xFFE0E0E0)),
+                            color = if (isSelected) PeachColors.Accent else PeachColors.Surface,
+                            border = BorderStroke(1.dp, if (isSelected) PeachColors.Accent else PeachColors.Border),
                             shadowElevation = if (isSelected) 3.dp else 1.dp
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -215,7 +215,7 @@ fun SleepTimerSheet(
                                     text = "$mins m",
                                     fontSize = 14.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) Color.White else Color(0xFF333333)
+                                    color = if (isSelected) PeachColors.OnAccent else PeachColors.Ink
                                 )
                             }
                         }
@@ -249,21 +249,21 @@ fun SleepTimerSheet(
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF7E57C2),
-                            unfocusedBorderColor = if (isCustomActive) Color(0xFF7E57C2) else Color(0xFFE0E0E0),
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White
+                            focusedBorderColor = PeachColors.Accent,
+                            unfocusedBorderColor = if (isCustomActive) PeachColors.Accent else PeachColors.Border,
+                            focusedContainerColor = PeachColors.Surface,
+                            unfocusedContainerColor = PeachColors.Surface
                         )
                     )
 
                     if (isCustomActive && customInputText.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFEDE7F6),
+                            color = PeachColors.AccentSoft,
                             modifier = Modifier.height(50.dp).padding(horizontal = 4.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                Text("✓ Custom $selectedMinutes m", fontSize = 12.sp, color = Color(0xFF7E57C2), fontWeight = FontWeight.Bold)
+                                Text("✓ Custom $selectedMinutes m", fontSize = 12.sp, color = PeachColors.Accent, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -276,15 +276,15 @@ fun SleepTimerSheet(
                     text = "When Timer Ends:",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1E1E2E),
+                    color = PeachColors.Ink,
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color.White,
+                    color = PeachColors.Surface,
                     shadowElevation = 1.dp,
-                    border = BorderStroke(1.dp, Color(0xFFEFEFEF)),
+                    border = BorderStroke(1.dp, PeachColors.Border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -295,7 +295,7 @@ fun SleepTimerSheet(
                             selected = selectedAction == SleepTimerAction.PAUSE_PLAYBACK,
                             onSelect = { selectedAction = SleepTimerAction.PAUSE_PLAYBACK }
                         )
-                        HorizontalDivider(color = Color(0xFFF5F5F5))
+                        HorizontalDivider(color = PeachColors.Border)
                         ActionChoiceRow(
                             icon = "✕",
                             title = "Close Active Tab",
@@ -303,7 +303,7 @@ fun SleepTimerSheet(
                             selected = selectedAction == SleepTimerAction.CLOSE_TAB,
                             onSelect = { selectedAction = SleepTimerAction.CLOSE_TAB }
                         )
-                        HorizontalDivider(color = Color(0xFFF5F5F5))
+                        HorizontalDivider(color = PeachColors.Border)
                         ActionChoiceRow(
                             icon = "🚪",
                             title = "Close Browser App",
@@ -325,8 +325,8 @@ fun SleepTimerSheet(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF7E57C2),
-                        contentColor = Color.White
+                        containerColor = PeachColors.Accent,
+                        contentColor = PeachColors.OnAccent
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                 ) {
@@ -366,20 +366,20 @@ private fun ActionChoiceRow(
                 text = title,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF1E1E2E)
+                color = PeachColors.Ink
             )
             Text(
                 text = description,
                 fontSize = 12.sp,
-                color = Color(0xFF757575)
+                color = PeachColors.Muted
             )
         }
         RadioButton(
             selected = selected,
             onClick = onSelect,
             colors = RadioButtonDefaults.colors(
-                selectedColor = Color(0xFF7E57C2),
-                unselectedColor = Color(0xFFBDBDBD)
+                selectedColor = PeachColors.Accent,
+                unselectedColor = PeachColors.Muted
             )
         )
     }

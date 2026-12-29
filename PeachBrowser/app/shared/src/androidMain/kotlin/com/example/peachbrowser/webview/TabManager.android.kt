@@ -33,6 +33,19 @@ object AppBackgroundTracker {
 
 object AndroidTabWebViewPool {
     private val pool = ConcurrentHashMap<String, PeachNativeWebView>()
+    private val recoveries = ConcurrentHashMap<String, Pair<String, android.os.Bundle>>()
+
+    internal fun rendererLost(tabId: String) {
+        val snapshot = pool[tabId]?.recovery
+        reloadOrResetTabs(setOf(tabId))
+        if (snapshot != null) recoveries[tabId] = snapshot
+    }
+
+    internal fun restoreHistory(tabId: String, url: String, view: PeachNativeWebView): Boolean {
+        val (page, state) = recoveries.remove(tabId) ?: return false
+        if (url != page || view.isPrivateMode || view.profileName != null) return false
+        return runCatching { view.restoreState(state) != null }.getOrDefault(false)
+    }
     private val tabResetVersions = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     private val STOP_MEDIA_STREAMS_JS = """
@@ -102,6 +115,17 @@ object AndroidTabWebViewPool {
         }
     }
 
+    fun resetProfiles(names: Set<String>) {
+        reloadOrResetTabs(pool.filterValues { it.profileName in names }.keys)
+    }
+
+    fun resetSite(profile: String?, host: String) {
+        recoveries.clear()
+        reloadOrResetTabs(pool.filterValues {
+            it.profileName == profile && it.currentMainFrameHost == host
+        }.keys)
+    }
+
     fun reloadOrResetTabs(tabIds: Set<String>) {
         if (tabIds.isEmpty()) return
         for (tabId in tabIds) {
@@ -115,12 +139,16 @@ object AndroidTabWebViewPool {
     }
 
     fun remove(tabId: String) {
+        recoveries.remove(tabId)
         stopTabMediaStreams(tabId)
         com.example.peachbrowser.util.SessionPermissionManager.clearTabPermissions(tabId)
         val webView = pool.remove(tabId) ?: return
         val destroyAction = {
             try {
                 webView.boundController = null
+                webView.pageDownload?.cancel()
+                webView.pageFiles?.cancel()
+                webView.launchPicker = null
                 webView.cancelPendingSensors?.invoke()
                 webView.pageFinder.clear()
                 webView.hideCustomViewIfShowing()
@@ -145,6 +173,7 @@ object AndroidTabWebViewPool {
     }
 
     fun clearAll() {
+        recoveries.clear()
         stopActiveMediaStreams()
         com.example.peachbrowser.util.SessionPermissionManager.clearAllPermissions()
         val keys = pool.keys().toList()
@@ -188,8 +217,9 @@ object AndroidTabWebViewPool {
     fun resumeActiveMedia(tabId: String) = mediaControl(tabId, "play")
 }
 
-actual fun releaseTabWebView(tabId: String) {
+actual fun releaseTabWebView(tabId: String, closing: Boolean) {
     AndroidTabWebViewPool.remove(tabId)
+    if (closing) SiteProfiles.closeTab(tabId)
     com.example.peachbrowser.util.SessionPermissionManager.clearTabPermissions(tabId)
 }
 

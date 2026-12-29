@@ -14,3 +14,6 @@ actual fun exitBrowserApp() {
 actual fun shredSiteData(host: String) {
 }
 
+actual fun clearLoginProfiles(host: String?) = Unit
+actual fun supportsLoginProfiles() = false
+

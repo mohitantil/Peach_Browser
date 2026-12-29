@@ -8,5 +8,7 @@ data class Tab(
     val canGoForward: Boolean = false,
     val initialUrl: String = "",
     val createdAt: Long = 0L,
-    val lastAccessedAt: Long = 0L
+    val lastAccessedAt: Long = 0L,
+    val desktopSite: Boolean = false,
+    val signInContinuation: Boolean = false
 )
